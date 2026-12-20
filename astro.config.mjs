@@ -136,6 +136,16 @@ export default defineConfig({
 					],
 				},
 				{
+					label: 'Advanced Topics',
+					items: [
+						{ label: 'Rattle Async & Pinning', slug: 'async-and-pinning' },
+						{ label: 'Rattle SIMD', slug: 'simd' },
+						{ label: 'Rattle Unsafe Code', slug: 'unsafe-code' },
+						{ label: 'Rattle Inline Assembly', slug: 'inline-assembly' },
+						{ label: 'Rattle Macros', slug: 'macros' },
+					],
+				},
+				{
 					label: 'Building Real Programs',
 					items: [{ label: 'Rattle and Databases', slug: 'databases' }],
 				},

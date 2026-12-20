@@ -1,0 +1,184 @@
+---
+title: Rattle SIMD
+description: "How Rattle's Simd<T, N> vectors work: lanes and masks, operators that wrap or allow a NaN instead of asking for proofs, and contracts that see a list of lanes."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+SIMD is short for "single instruction, multiple data": one machine instruction that works on a whole row of numbers at once. Rattle gives you this through `Simd<T, N>`, a vector of `N` values of type `T`. Each value sits in its own slot, called a **lane**. The surprise for a Rattle programmer is how differently vectors are treated from plain numbers. In plain Rattle, `a + b` on two `u8`s needs a proof that it doesn't overflow. The same `+` on two vectors needs no proof at all.
+
+## Vectors and lanes
+
+The guide gives the shape: `Simd<T, N>` is a vector with `N` lanes, "where `N` is a power of two up to 64". So a vector has 1, 2, 4, 8, 16, 32 or 64 lanes. The language's semantics README adds that its lanes are scalars, single values such as numbers. When you compare two vectors, you get a **mask**, a vector of yes-or-no answers, one per lane.
+
+A test of machine code shows vector types inside a struct:
+
+```rust
+use core::simd::{f32x8, u32x8};
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Rays {
+    start: f32x8,
+    pub thing: u32x8,
+    end: f32x8,
+}
+```
+
+From [tests/programs/assembly/structs/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/structs/src/main.rt), lines 15 to 23.
+
+- `f32x8` and `u32x8` come from `core::simd`. As the names suggest, one holds `f32` lanes and the other `u32` lanes, eight of each. The file's opening comment calls them vectors: "Machine code that borrows vectors and structs where they lie."
+- `#[repr(C)]` keeps the fields in the order they're written. The assembly README asks for that when a struct with several fields is handed to machine code.
+
+Here's the function that the test is about:
+
+```rust
+asm fn note(rays: &mut Rays, thing: &u32x8)
+    ensures { rays.new ≡ record rays.old { thing = thing.now } }
+    for "x86-64-v3" { machine_code [ vmovdqu ymm0 (at rsi 0), vmovdqu (at rdi 32) ymm0, ret ] }
+{
+    rays.thing = *thing;
+}
+```
+
+From the same file, lines 25 to 30.
+
+- An `asm fn` is a function with machine code in it. The reference says that code "is proved to meet its contract".
+- The `ensures` says that `rays` ends up as it was, but with its `thing` field replaced by the vector that `thing` points to. `record x { a = e }` is AnTT's way of writing `S { a: e, ..x }`: `x` with one field given anew.
+- `rays.new` and `rays.old` work as for any `&mut`: the value at the end and at the start.
+- The body after it, `rays.thing = *thing;`, is the same thing written in Rattle.
+
+And the start of `main`, which builds the vectors:
+
+```rust
+fn main() -> u8 {
+    let (start, end) = (f32x8::splat(1.0), f32x8::splat(2.0));
+    let mut rays = Rays {
+        start,
+        thing: u32x8::splat(0),
+        end,
+    };
+    note(&mut rays, &u32x8::splat(0x0005_0006));
+```
+
+From the same file, lines 56 to 63.
+
+`splat` builds a vector from one value. Further down, the program reads one lane back with `rays.thing.to_array()[7]`, and it returns 7 only if that lane holds `0x0005_0006`. The test's `BUILD.bazel` expects exit status 7.
+
+## Operators need no proofs
+
+On plain numbers, plain Rattle checks nothing at run time. Instead, each risky operator gives you a goal to prove, as [Rattle Operators](/operators/) explains. Vectors work the other way. The guide puts it in one sentence: "Its operators don't need proofs: integer lanes wrap, float lanes may become NaN, and integer division panics on a zero divisor."
+
+| Operation | On a plain number | On a `Simd` lane |
+|---|---|---|
+| `+`, `-`, `*` on integers | Prove it doesn't overflow | Wraps around, with no proof |
+| `<<`, `>>` | Prove the amount is in range | Takes the amount modulo the width |
+| Arithmetic on `f32` or `f64` | Prove the result isn't a NaN | May give a NaN, with any bits |
+| Integer `/` and `%` | Prove the divisor isn't zero and the quotient fits | Works lane by lane, and panics at a zero divisor |
+
+To **wrap** means to go around: on `u8` lanes, 255 + 1 gives 0. A **NaN** ("not a number") is the float value that comes out of an operation like the square root of a negative number. The reference stresses the contrast: "unlike a lone `f32` or `f64`, a lane may become a NaN, with any bits." "Any bits" matters if your code looks at a NaN's bits. The semantics README says a NaN that comes out "can be any NaN", and nothing is promised about its payload or its quiet bit.
+
+The semantics README also has a rule that explains why vector code is written this way. In the language's formal model, "A fault in any lane is a fault, even if a `select` then discards that lane." So vector code there uses wrapping lanes, lanes that may hold a NaN, or picks safe operands first.
+
+If wrapping isn't what you want, the reference names two other forms:
+
+- `strict_add` and `strict_sub` panic where a lane overflows.
+- The `unchecked_` forms require that no lane overflows, and in return their results are exact.
+
+## Contracts see a list of lanes
+
+Inside a contract, a vector isn't a block of bits. The guide: "Contracts see a vector as the list of its lanes, and each operation specifies what happens in a single lane." So an `f32x8` is a list of eight numbers, and the contract of `+` describes what happens to the numbers in one position. The same idea shows up in machine-code proofs: the assembly README says the code's proof sees "a `Simd` as a list".
+
+A few more pieces from the reference and the core README:
+
+- A comparison gives a `Mask`, and the vector specs have a function, `bools`, that says which of its lanes are set.
+- Your crate's `specs/` imports what it needs of these definitions, like any other spec.
+- Every value in a proof comes with its type's facts. For a vector, the proof-terms README lists "a vector's length and its lanes' ranges". So a proof knows that an `f32x8` has eight lanes without being told.
+- The core library's lemma files include `Numbers/Simd`, with "Vectors and masks, and the ruleset `lanes`", and `Numbers/Lanes`, for carrying facts about each lane over to the whole vector. A **ruleset** is a named list of lemmas that a tactic can use. The reference says a ruleset proves simple goals about vectors.
+
+The guide points to `library/core/specs/Numbers/Simd.antt` for what each operation does in a single lane. That's the file to read when you need the exact contract of an operation.
+
+## Moving lanes around
+
+Some operations don't compute in each lane but move lanes between positions. The reference's rules for them:
+
+- `simd_swizzle!` calls `swizzle` or `shuffle`. These panic at an index past the end of their vectors, as `extract` does.
+- Such a call is one operation if its types are known and its indices are literals. Otherwise it works a lane at a time.
+- For a table lookup, `swizzle_dyn` takes its indices as a vector, and gives 0 for an index past the end.
+- A cast from or to floats works a lane at a time.
+- Lanes of `usize` have no casts or arithmetic.
+
+## Generic code over lanes
+
+To write a function that works for any lane count, the reference asks for a bound: `LaneCount<N>: SupportedLaneCount`. To be generic in the lane type too, add `T: Lanes<N>`, and a bound for each operator you use.
+
+:::caution[The lane count isn't known to be small]
+The core README warns that "A proof can't learn from `SupportedLaneCount` that a count is from 1 to 64." So code that is generic in its lanes has to require that itself. If it doesn't, some methods, such as a mask's `any`, may panic as far as the proof knows.
+:::
+
+## Math functions on vectors
+
+A `Simd` of floats has `exp`, `exp2`, `ln`, `log2`, `log10`, `sin` and `cos`. The core README says each lane gets what one float does, "but for a NaN's bits". It also gives a feel for speed: with four or more lanes they usually beat a loop over the lanes in a release build, and in a dev build they may lose to it. The trait `simd::Elementary` adds more, such as `powf`, `cbrt`, `hypot` and `tan`. There are also `_faithful` versions of several of them. For `f32` in a release build, the core README says they take about half the time, and each lane is proved to get one of the two floats around the true value.
+
+## A real example: eight rays at once
+
+The repo's ray tracer is the big user of vectors. Its README says the fast version uses 8-wide AVX2 instructions for "ray generation, traversal, intersection and shading", and shows this function, which "performs eight ray-sphere intersections at once":
+
+```rust
+pub fn meet(&self, rays: &Rays) -> Meeting
+    ensures { AllMeetBalls self.now rays.now result }
+{
+    let (middle, square) = self.approach(rays);
+    let is_deep = Floats::all(GRAZE).below(square);
+    // Where a ray misses, this is a NaN.
+    let half = square.sqrt();
+    let Meeting { met, t } = Span { enter: middle - half, exit: middle + half }.before(rays.t);
+    Meeting { met: is_deep & met, t }
+}
+```
+
+From [examples/ray_tracer/README.md](https://github.com/anthropics/rattle/blob/main/rattle/examples/ray_tracer/README.md), lines 257 to 266.
+
+The README doesn't show the types behind `Rays`, `Floats` or `Meeting`, so read this for its shape, not its details.
+
+- One call handles a whole group of rays, and one `ensures` covers all of them: `AllMeetBalls` relates `self`, the rays and the result.
+- The comment admits that some lanes hold a NaN after `square.sqrt()`, for the rays that miss. A NaN is allowed in a lane, so the code goes on, and the `ensures` still has to hold for every ray.
+- The README explains how the proof copes with floats in general: it "bounds the IEEE 754 rounding error of each operation" and shows that the total error stays within the tolerance in the specification.
+
+## Recap
+
+- `Simd<T, N>` is a vector of `N` lanes, where `N` is a power of two up to 64. A comparison gives a `Mask`.
+- Its operators need no proofs. Integer lanes wrap, float lanes may become a NaN with any bits, and integer division panics at a zero divisor.
+- `strict_add` and `strict_sub` panic on overflow, and the `unchecked_` forms require that no lane overflows.
+- Contracts see a vector as the list of its lanes, and each operation says what happens in one lane.
+- Code that is generic in the lane count needs `LaneCount<N>: SupportedLaneCount`, and has to require the 1 to 64 range itself.
+
+Next up: [Rattle Closure Contracts](/closure-contracts/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "What happens when two u8 lanes of a Simd add up to more than 255?",
+		options: ["The lane wraps around", "The build asks for a proof that it fits", "The program panics"],
+		answerIndex: 0,
+	},
+	{
+		question: "How does a contract see a Simd value?",
+		options: ["As one large number", "As a block of bytes", "As the list of its lanes"],
+		answerIndex: 2,
+	},
+	{
+		question: "What does an integer division on Simd lanes do when a divisor is zero?",
+		options: ["It gives 0 in that lane", "It panics", "It leaves a goal to prove"],
+		answerIndex: 1,
+	},
+]} />
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the section "SIMD"
+- [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the section "Vectors", with shuffles, casts and generic code
+- [The core README](https://github.com/anthropics/rattle/blob/main/rattle/library/core/README.md): "Numbers", for the math functions on vectors and how fast they are
+- [The semantics README](https://github.com/anthropics/rattle/blob/main/rattle/logic/semantics/README.md): the section "Vectors", on how the language's model treats lanes and masks
+- [The ray tracer](https://github.com/anthropics/rattle/blob/main/rattle/examples/ray_tracer/README.md): a verified program that uses vectors, threads and inline assembly

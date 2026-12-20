@@ -1,0 +1,317 @@
+---
+title: Rattle Unsafe Code & Proofs by Hand
+description: "What unsafe means in Rattle, why following a raw pointer needs a proof written by hand in separation logic, and how small real examples are proved."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+In Rust, an `unsafe` block is where you take over from the compiler and promise that the code is fine. Rattle keeps the keyword but changes the deal. An `unsafe` block is still a place the borrow checker can't vouch for, but your promise isn't taken on trust: it has to be proved, and the build fails until it is. For most code the compiler writes that proof itself. Once your code follows a raw pointer, it can't, and you write the proof by hand. That's real work, so this lesson starts small, with a four-line `Vec` accessor, and ends with the shortcuts that keep the handwritten part as small as possible.
+
+## What `unsafe` marks
+
+The **borrow checker** is the part of the compiler that tracks who owns a value and who has borrowed it. Raw pointers, `*const T` and `*mut T`, are outside what it can follow. The reference puts the Rattle view in one line: "`unsafe` marks where the borrow checker isn't enough and safety is shown in the logic". The logic here means the proof system, the same one that checks your contracts.
+
+So `unsafe` isn't an escape hatch. It marks where the proof gets harder. The `core` README adds that unsafe code also has to say what memory it owns. A type does that in an `impl Owns`, and a function does it with **starred clauses**, `requires*` and `ensures*`, which talk about raw memory a function takes and gives back. You'll meet an `impl Owns` near the end of this page.
+
+## A first example: `Vec::at`
+
+The repo's top-level README opens with this accessor of a `Vec`:
+
+```rust
+#[total]
+pub fn at(&self, index: usize) -> &T
+    requires { index < length self.now }
+    ensures { specs.IsAt self.now index result.now }
+{
+    unsafe { &*self.buffer.as_ptr().add(index) }
+}
+```
+
+From [README.md](https://github.com/anthropics/rattle/blob/main/README.md), lines 29 to 36.
+
+Take it a line at a time.
+
+- `#[total]` promises the function doesn't panic and does finish.
+- `requires { index < length self.now }` is the caller's job. `self` is a `&Vec<T>`, and for a `&`, `.now` is the value it points to, seen as a list. So every caller has to prove the index is below the length.
+- `ensures { specs.IsAt self.now index result.now }` is the function's promise. `result.now` is the element the returned reference points to. `IsAt` is defined in [tests/programs/vec/vec/specs/Elements.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/vec/specs/Elements.antt) as `get_elem? list index ≡ some x`: looking up `index` in the list gives that element.
+- The body gets a raw pointer to the start of the buffer with `as_ptr()`, moves it `index` elements along with `.add(index)`, and turns it back into a reference with `&*`.
+
+There's no bounds check in the body. The README says why: the accessor "has no bounds check, since each caller proves that the index is in bounds." The check didn't disappear. It moved from run time to every call site, where it's proved instead of tested. Note that `at` isn't an `unsafe fn`. Callers use it like any method, and the `requires` is all they owe.
+
+What about the function's own side, the proof that the read is safe and the `ensures` holds? Because the body follows a raw pointer, that proof is written by hand. It's called `impl-Vec-T-at-by_hand`, and it sits in the `vec` crate's `proofs/Methods.antt`, lines 187 to 240. Here's the part where the caller's promise enters:
+
+```text
+          _ ← naming_size _ _ G 1 "index" refl
+          let index = number_of (left_of (right_of a.models))
+          as_asked ← obtain "requires" (observed_possible _)
+          let inside : index < length models =
+              omega (as_asked.1.0, length-map models (source.decode as_asked.0))
+```
+
+From [tests/programs/vec/vec/proofs/Methods.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/vec/proofs/Methods.antt), lines 219 to 223.
+
+- `naming_size ... 1 "index"` tells the proof that local 1, the `index` argument, is a `usize` with a known number. Local 0 is `self`.
+- `obtain "requires"` opens the `requires` clause, so the proof can use it.
+- `inside` is the fact `index < length models`, where `models` is the list of the vector's elements as the proof sees them. `omega`, AnTT's tactic for sums and comparisons, proves it from the `requires` (`as_asked.1.0`) and `length-map`, a list lemma that says mapping over a list keeps its length. The clause's list is the decoded `models`, so the two lengths match.
+
+A few lines down, at line 237, `inside` is handed to `one_shared`, the step that picks out a share of one element. That's where the bound gets used.
+
+## Why the compiler can't do this for you
+
+For most safe code, the compiler does all the reasoning about memory and leaves you goals about values. The [derivations README](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md) lists the statements it has no rule for. The first on the list is one "that follows a raw pointer", and it says such a function usually needs a whole proof. The guide is frank about the price: a handwritten proof in separation logic "is much more work". For now that's also true of some safe code.
+
+You don't always have to prove the whole function. The derivations README gives you these choices:
+
+| You want to prove by hand | What you write for a function `f` |
+|---|---|
+| The whole function | `f-by_hand`, a proof of `goals.f`, exported from `proofs/Lib.antt` |
+| Only one labelled block `'label` | A contract for the block in `Invariants.antt`, and a proof of its goal |
+| A starred clause, or a call to a callee with a `requires*` | Plain clauses to stand for it, and a proof in separation logic |
+
+If `proofs/Lib.antt` exports `f-by_hand`, it replaces the compiler's proof, unless `f` has a `prove!`.
+
+## Separation logic in plain words
+
+**Separation logic** is a way to reason about memory by tracking what each piece of code owns. [BY_HAND.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/BY_HAND.md) describes a proof by hand as a **script** that "steps through the function's MIR, the compiler's intermediate code, and tracks the memory that it owns." MIR is a plain, low-level form of your function, one small statement at a time, and each step of the script proves the next statement.
+
+It helps to picture a key ring. An **assertion** says what you hold, the way a ring of keys says which rooms you can open. A few rules let you work with them:
+
+- `P ∗ Q` owns both `P` and `Q`, separately. Read the star as "and, separately".
+- `P ⊢ Q` is an **entailment**: it trades `P` for `Q`, and it may forget part of `P` along the way, like handing back a key you no longer need.
+- `itself` proves `P ⊢ P`, `a ⨾ b` chains two entailments, and `mono a b` applies one entailment to each side of a `∗`.
+
+Here are the assertions you'll meet first:
+
+| Assertion | What it owns |
+|---|---|
+| `room c p` | A place at address `p` for a value of MIR type `c`. It needn't hold a value yet. |
+| `points c q p v` | The share `q` of such a place, which holds `v`. Any share can read. Only `whole` can write. |
+| `raw_bytes p n` | `n` bytes at `p` |
+| `own T m v` | All that the value `v` of type `T` owns. `m` is its **model**, which clauses see in decoded form. |
+| `alive τ` | A token that keeps a lifetime from ending |
+
+A script keeps assertions under names, like `"byte"`. It starts with one called `"pre"`, the precondition.
+
+## The smallest proof by hand
+
+The `operations` program writes a byte through one pointer and reads it back through another. Each function it calls from `core::operations` is a single MIR operation, and the `core` README says all of that module is `unsafe`.
+
+```rust
+#![total]
+
+use core::operations::{addr, load, store, with_addr};
+
+fn main() -> u8
+    ensures { result ≡ 7 }
+{
+    let mut byte: u8 = 0;
+    let start = &raw mut byte;
+    unsafe {
+        let address = addr(start);
+        store(with_addr(start, address), 7);
+        load(start)
+    }
+}
+```
+
+From [tests/programs/operations/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/operations/src/main.rt), lines 6 to 20.
+
+`&raw mut byte` makes a raw pointer to `byte`. `addr` reads its address, and `with_addr` builds a pointer from that address, which gives `start` again. `store` writes 7, and `load` reads it back. The contract promises 7, and the test's [BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/operations/BUILD.bazel) expects exit status 7. Here's the start of the proof:
+
+```text
+mod _ ⦃R : Resources⦄ ⦃S : Setting⦄ where
+  pub main-by_hand : goals.main
+  main-by_hand G B x uses _ _ =
+      implementing src.main [] (goal_contract main-contract none B x)
+        (known_by G B.callees goals.main-uses uses) refl refl
+        λ _ _ _ _ _. do
+          _ ← reserving "byte" "storage" refl
+          is_place ← learn [ "byte" ] (room_place _ _)
+          storing "byte" refl itself
+          addressing refl is_place
+```
+
+From [tests/programs/operations/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/operations/proofs/Lib.antt), lines 33 to 42.
+
+- `main-by_hand : goals.main` names the goal: `main`'s MIR meets its contract.
+- `G` is what every proof is given, `B` is what the caller wants, and `x` holds the generic arguments. `uses` says the program has every type, callee and fact the function relies on.
+- `implementing src.main []` enters the body. The empty list means there are no generic arguments.
+- After `do`, each line is one step. A step's `refl` asks AnTT to work out the operands from what's known about the local variables.
+
+The rest of the script:
+
+```text
+          past_copies refl
+          assigning refl
+          past_copies refl
+          assigning refl
+          storing "byte" refl (points_room _ _ _)
+          past_copies refl
+          loading _ _ "byte" refl itself
+          releasing "byte" "storage" refl (mono (points_room _ _ _) itself)
+          returning refl
+          leaving [] refl (Written.plain_result G (Ty.int u8) _ (Value.int u8 (pos 7)) λ _. refl)
+```
+
+From the same file, lines 43 to 52.
+
+Lined up with the source, using BY_HAND.md's walk through:
+
+| Source | Step | What happens |
+|---|---|---|
+| `let mut byte` | `reserving` | Since its address is taken, `byte` gets storage. You get `"byte"`, a `room`, and `"storage"`, the right to release it. |
+| `= 0` | `storing` | The `room` becomes `points`: a place that holds 0. |
+| `&raw mut byte` | `addressing` | Needs to know the place is aligned and so on. `learn` got that from the `room`. |
+| `addr`, `with_addr` | `assigning`, twice | Each is computed. The second gives `start` again. |
+| `store(.., 7)` | `storing` | A store needs a `room`, so `points_room` forgets the old 0 first. |
+| `load(start)` | `loading` | Reads the 7 from `"byte"`. |
+| End of `byte`'s scope | `releasing` | Gives up `"byte"` and `"storage"`. |
+| The result | `returning`, `leaving` | `leaving` proves the postcondition, and `λ _. refl` shows that 7 is 7. |
+
+`past_copies` is there because MIR copies values into temporaries, and that step runs up to 16 of those copies at once.
+
+## The shorter road: one block
+
+A whole-function script grows with every statement. BY_HAND.md suggests something smaller, and calls it "often the shorter road": put a label on just the unsafe code, and let the compiler prove everything else, loops and branches included.
+
+```rust
+/// Where the first zero is, or the length if there is none.
+#[total]
+pub fn first_zero(bytes: &[u8]) -> usize
+    ensures { specs.IsFirstZero bytes.now result }
+{
+    let mut index = 0;
+    while index < bytes.len() {
+        let mut byte = 0;
+        'read: {
+            byte = unsafe { *bytes.as_ptr().add(index) };
+        }
+        if byte == 0 {
+            break;
+        }
+        index += 1;
+    }
+    index
+}
+```
+
+From [tests/programs/by_hand/block/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/block/src/lib.rt), lines 6 to 23.
+
+Only the block `'read` follows a raw pointer, so only it is proved by hand. Notice where it starts: at the line that makes the pointer. BY_HAND.md says to start the block there, "since nothing else ties it to the slice."
+
+The block gets its own small contract in `proofs/Invariants.antt`:
+
+```text
+abbrev pub first_zero-read {𝓁} : first_zero-read-given {𝓁, _}
+first_zero-read = record {
+  requires = λ old. old.index < length old.bytes.now;
+  ensures = λ old new. get_elem? old.bytes.now old.index ≡ some new.byte;
+}
+```
+
+From [tests/programs/by_hand/block/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/block/proofs/Invariants.antt), lines 19 to 23.
+
+`old` is the variables before the block, and `new` is them after it. Before: the index is in bounds. After: `byte` holds the element at that index. The same file gives the loop its invariant, as for any loop, and the crate's default tactic answers the loop's goals. The only script in the crate's [proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/block/proofs/Lib.antt) is the one for the read.
+
+The `scan` example in the same folder is the same function, written with the pointer made once before the loop and proved as a whole function with a loop invariant. Compare the two to see the difference in effort.
+
+Handwritten code has rules of its own. The derivations README says it "can't return, await or leave an outer block", and its variables can't be lent or partly moved when it starts or ends.
+
+## A type that owns raw memory
+
+Sometimes a type's fields don't tell the whole story. Here, a `Held` stores a `NonNull<u64>`, but its specs say what it really owns: "a block of one word, and the word in it."
+
+```rust
+pub struct Held(NonNull<u64>);
+
+unsafe impl Owns for Held {
+    ghost Value = { ℕ };
+    ghost decode = { λ _ model. specs.number_of model };
+    ghost definition = { specs.definition Self-mir };
+}
+```
+
+From [tests/programs/by_hand/held/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/held/src/lib.rt), lines 12 to 18.
+
+- `Value` is what clauses see: here, a natural number (`ℕ`), so `Held::new(value)` can promise `result ≡ value`.
+- `decode` reads that number off the value's model.
+- `definition` points to the crate's specs, which say what an owner holds, what a `&` to one holds, and what a pinned one may hold.
+
+The cost: each function that reaches the field is proved by hand. This crate's `proofs/Lib.antt` has `impl-Held-new-by_hand` and `impl-Held-into_inner-by_hand`. Since `Held` is `Send`, it also owes a goal about threads, which this crate answers as `Held-threads-by_hand`. BY_HAND.md says the compiler can sometimes find that one itself.
+
+## Before you reach for a raw pointer
+
+Ask whether you need one. Take a buffer that's only partly full, where some places hold a value and some don't. The reference describes `std::slot::Slot<T>` as "room for a `T`, with no flag." A clause sees it as an `Option`, so such a buffer can be safe code:
+
+```rust
+pub struct Stack<T> {
+    slots: [Slot<T>; 8],
+    len: usize,
+    ghost packed: { len ≤ 8 × specs.AreFullIn slots 0 len },
+}
+```
+
+From [tests/programs/by_hand/slots/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/slots/src/lib.rt), lines 11 to 15.
+
+The ghost field `packed` is an invariant: `len` is at most 8, and the slots from 0 up to `len` are full. That file's doc comment calls it "An inline buffer in safe code". One warning from the reference: a slot never drops its value, so a derived `Drop` leaks whatever is left.
+
+:::tip[Working on a proof by hand]
+End an unfinished script with `?`, and the error prints the goal at that point as one long line. Skip its list of `uses` and look for `post = ..`. To recheck just the functions you're working on, run `bazel run //PACKAGE:NAME.dev -- --only PREFIX`.
+:::
+
+## The worked examples
+
+Each folder under `tests/programs/by_hand` is one small idea, described by its own doc comment:
+
+| Folder | What it shows |
+|---|---|
+| `slice` | Reads a slice through a raw pointer (`byte_at`, almost the same as `at`) |
+| `borrows` | Going from a `&mut` to a raw pointer, and back |
+| `block` | A scan by a raw pointer, with only the load proved by hand |
+| `scan` | The same scan as a whole function, in a loop |
+| `lifetime` | Lends two elements of one slice at once |
+| `held` | A type that owns raw memory |
+| `atomic` | A source of even numbers that threads share with no lock |
+| `slots` | An inline buffer in safe code |
+
+:::caution[Rough edges]
+BY_HAND.md ends with what has no tool yet. No one module exports all the steps, so start from an example's `use` lines. No step lends two parts and keeps a rest, so split first. A bound is reached by its position, as in `met.1.0`, so adding one may move the others. And all of this needs a proved build: with `proved = False`, the guide says Rattle makes no guarantees, "even for safe code."
+:::
+
+## Recap
+
+- In Rattle, `unsafe` marks where the borrow checker isn't enough, and the safety there is proved in the logic.
+- `Vec::at` has no bounds check because every caller proves the index through its `requires`. The read itself is proved by hand.
+- Code that follows a raw pointer has no generated proof. You write a script in separation logic, where assertions say what you own and each step proves one MIR statement.
+- You can prove just a labelled block by hand and let the compiler prove the rest, which is often less work.
+- A type that owns raw memory says what it owns in an `impl Owns`, and each function that reaches its fields is proved by hand.
+
+Next up: [Rattle Inline Assembly](/inline-assembly/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "In Rattle, what does an unsafe block mean?",
+		options: ["The compiler skips all checks inside it", "Safety there has to be shown in the logic, by a proof", "The code inside runs in a sandbox"],
+		answerIndex: 1,
+	},
+	{
+		question: "Why does the Vec accessor at need no bounds check in its body?",
+		options: ["Each caller proves through the requires clause that the index is in bounds", "The processor checks the index", "Indexes are never out of bounds in Rattle"],
+		answerIndex: 0,
+	},
+	{
+		question: "What is often the shorter road to proving unsafe code?",
+		options: ["Building it with proved = False", "Moving it into the Rust dialect", "Labelling just the unsafe part as a block and proving only that block by hand"],
+		answerIndex: 2,
+	},
+]} />
+
+## Read more
+
+- [A proof by hand](https://github.com/anthropics/rattle/blob/main/rattle/docs/BY_HAND.md): assertions, scripts, calls, borrows, single blocks and `impl Owns`, with every step's name
+- [Derivations](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): the section "When you prove by hand", with the statements that have no rule
+- [tests/programs/vec/vec/proofs/Methods.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/vec/proofs/Methods.antt): the full proof of `at` and the vector's other methods
+- [tests/programs/operations/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/operations/proofs/Lib.antt): the smallest complete script
+- [tests/programs/by_hand/block/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/block/proofs/Lib.antt): a proof of one block, inside a loop the compiler proves

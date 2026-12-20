@@ -1,0 +1,352 @@
+---
+title: Rattle Macros
+description: "How macro_rules! works in Rattle: macros that write code and contracts, how proofs name what a macro wrote, and what macros can't do."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Rattle has one kind of macro you can write yourself: `macro_rules!`, the pattern-matching kind you know from Rust. What changes is what happens to the code a macro writes. It gets proved like any other code, so an addition inside a macro still owes an overflow proof, and a macro can even write contracts. You'll look at four small macros from the repo's tests, see how a proof names the code they write, and then meet the rules for macros that write contracts.
+
+## What there is, and what there isn't
+
+You can write `macro_rules!` macros, and the library's macros are there too: the repo's programs use `println!`, `format!`, `vec!`, `assert!`, `matches!` and `write!`. What you can't write is a procedural macro. The guide's list of what's missing says it plainly: there are no "procedural macros, build scripts or a package manager".
+
+The rules for contracts inside macros live in [docs/MACROS.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/MACROS.md), and that page starts with a warning in bold: "**This is provisional.**" Expect the details on this page to change.
+
+## A first macro: `check!`
+
+The `macros` test program, in its own words, has "Proofs about code that macros wrote, with a computed constant and a `char`." Its crate starts like this:
+
+```rust
+#![total]
+
+const BASE: u8 = u8::MAX / 25;
+```
+
+From [tests/programs/macros/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/src/main.rt), lines 6 to 8.
+
+`#![total]` makes every function in the crate total by default: none of them may panic, and all of them must finish. `BASE` is a constant computed from another one: 255 divided by 25, which is 10 in integer division.
+
+The first macro is a homemade assertion:
+
+```rust
+macro_rules! check {
+    ($condition:expr) => {
+        if !$condition {
+            core::process::abort()
+        }
+    };
+}
+```
+
+From the same file, lines 10 to 16.
+
+- `($condition:expr)` is the pattern. It matches one expression and calls it `$condition`.
+- The part after `=>` is what the call turns into: if the condition is false, the process aborts.
+
+So `check!(value < 120)` becomes `if !(value < 120) { core::process::abort() }`, and that code is proved where it lands, much like code you typed yourself.
+
+## A macro with its own variable
+
+```rust
+/// Its `value` outlives the call, but the caller can't see it.
+macro_rules! let_double {
+    ($name:ident = $half:expr) => {
+        let value = $half;
+        let $name = value + value;
+    };
+}
+```
+
+From the same file, lines 18 to 24.
+
+`$name:ident` matches a name, and `$half:expr` an expression. A call like `let_double!(twice = value + 1)` writes two `let` statements: one for a variable called `value` and one for `twice`. The doc comment is the interesting part. The macro's `value` lives on after the call, but the caller can't see it. That's **hygiene**: names a macro makes up stay apart from the caller's names, even when they're spelled the same. Hold that thought, because the function that calls this macro has a parameter named `value` too.
+
+## The function that uses them
+
+```rust
+fn double_of_next(value: u8) -> u8
+    requires { value < 100 }
+    ensures { result ≡ 2 * value + 2 }
+{
+    check!(value < 120);
+    let_double!(twice = value + 1);
+    prove! { twice ≡ 2 * value + 2 };
+    twice
+}
+
+fn main() -> u8
+    ensures { result ≡ 20 }
+{
+    let _digits = (digit('1'), Some('1'), Some(1u32));
+    double_of_next(BASE - 1)
+}
+```
+
+From the same file, lines 39 to 54.
+
+- The `requires` says callers pass something below 100. The `ensures` promises twice the value, plus 2.
+- `check!(value < 120)` can never abort, since the `requires` already says the value is below 100. The proof still has to show that.
+- `let_double!(twice = value + 1)` makes `twice` equal to `(value + 1) + (value + 1)`.
+- `prove! { .. }` states a fact once in the body, so later goals can use it. It never runs.
+- `main` passes `BASE - 1`, which is 9, and promises 20. Work it out: `2 * 9 + 2` is 20. The test's [BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/BUILD.bazel) expects exit status 20.
+
+`digit` is a function that a third macro writes, which you'll see in a moment.
+
+## How a proof names what a macro wrote
+
+Here's the whole proof file for those two functions:
+
+```text
+pub double_of_next {𝓁} : double_of_next-needs {𝓁}
+double_of_next = record {
+  check!abort-then-not-value-lt120-ends = λ known. omega;
+  check!abort-then-not-value-lt120-allowed = λ known. omega;
+  let_double!overflow_add-twice = λ known. omega;
+  let_double!overflow_add-twice-2 = λ known. omega;
+  prove = λ known. omega;
+  returns = λ known. omega;
+}
+
+pub main {𝓁} : main-needs {𝓁}
+main = record {
+  overflow_sub-result = λ known. omega;
+  double_of_next-requires = λ known. omega;
+  returns = λ known. omega;
+}
+```
+
+From [tests/programs/macros/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/proofs/Lib.antt), lines 10 to 25.
+
+Each line answers one **goal**, a fact the compiler needs proved, and every answer is `omega`, AnTT's tactic for sums and comparisons. Look at the names. The [derivations README](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md) gives the rule: a step inside a macro's call, arguments included, begins with that macro's name and a `!`.
+
+- `check!abort-then-not-value-lt120-ends` and `-allowed` are two goals about the `abort` call that `check!` wrote. The name reads like a path: the macro, the call, and then the branch where `!(value < 120)` held. `omega` can answer both, since on that branch the value would be at least 120, and the `requires` says it's below 100.
+- `let_double!overflow_add-twice` and `let_double!overflow_add-twice-2` are the two additions in that call, `value + 1` and `value + value`. Each must not overflow a `u8`.
+- `prove` is the `prove!`, and `returns` is the `ensures`.
+- In `main`, `overflow_sub-result` is for `BASE - 1`, and `double_of_next-requires` is the promise that 9 is below 100.
+
+Why prefix the names? The README spells out the benefit: adding a call, or editing a macro, renames no goal outside the calls (with a few exceptions it lists, such as a macro that writes a loop's condition). Your answers for the rest of the function keep their names.
+
+## Whose `value` is it?
+
+Back to hygiene. Inside `double_of_next` there are two variables called `value`: the parameter, and the one `let_double!` made. The derivations README says a variable that a macro names gets a `!` in proofs, as in `total!`, "So `total` always means the caller's variable". In the `prove!`, then, `value` is the parameter.
+
+The repo's test script checks both sides of that rule:
+
+| Edit | Result |
+|---|---|
+| Rename the macro's variable from `value` to `other` | Still proves |
+| Change the `prove!` to `twice ≡ 2 * value` | Fails: "the goal does not follow" |
+
+The second edit would be true of the macro's variable, which holds 10 when the parameter is 9, since `2 * 10` is 20. It's false of the parameter, where `2 * 9` is 18. The test calls it "a claim that holds only of the macro's variable", and the proof rightly refuses it.
+
+The same script also touches the constant. `u8::MAX / 24` still proves, since it's 10 as well. `u8::MAX / 23` is 11, and fails with "the goal does not follow". So the proof sees the constant's computed value, not just its name.
+
+## A macro that writes a function
+
+```rust
+macro_rules! digits {
+    ($($text:literal => $number:literal),*) => {
+        fn digit(text: char) -> Option<u8> {
+            match text {
+                $($text => Some($number),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+digits!('0' => 0, '1' => 1);
+```
+
+From [tests/programs/macros/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/src/main.rt), lines 26 to 37.
+
+`$( .. ),*` is a **repetition**: it matches any number of `'x' => n` pairs, separated by commas. Inside the body, `$( .. )*` writes one match arm per pair. So the call on the last line writes a function `digit` with an arm for `'0'` and an arm for `'1'`, and that function is proved like the rest of the crate.
+
+## Macros that write contracts
+
+A macro's rules may also write clauses, ghost members, ghost fields and marks such as `#[total]`. Here's the example from MACROS.md:
+
+```rust
+macro_rules! counters {
+    ($($name:ident: $integer:ty, $limit:literal;)*) => {$(
+        pub fn $name(count: $integer) -> $integer
+            requires { count < $limit }
+            ensures { result ≡ count + 1 }
+        {
+            count + 1
+        }
+    )*};
+}
+
+counters! { next_small: u8, 255; next_large: u16, 65535; }
+```
+
+From [docs/MACROS.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/MACROS.md), lines 6 to 17.
+
+The call writes two functions. `next_small` takes a `u8` and requires `count < 255`. `next_large` takes a `u16` and requires `count < 65535`. In both, that bound is what lets `count + 1` fit, so the addition's overflow goal can be proved.
+
+The tricky part is the clause text. A clause is AnTT, not Rattle, and MACROS.md explains how a `$name` gets into it: AnTT parses the text as written, and each `$name` becomes a variable that a `let` binds around the term. That gives a few rules:
+
+- A `$name` in a clause must be a whole name, with spaces around it, and can't be in a case's pattern.
+- The text can't have a repetition.
+- Its argument must be one of three kinds:
+
+| Argument | What the clause gets |
+|---|---|
+| A number like `255` or `0xff` | That natural number. It can't have a sign or a suffix. |
+| `true` or `false` | That `Bool` |
+| A path like `specs::Order::Less` | That public item of the crate's `specs/` |
+
+## What a macro can't do
+
+MACROS.md lists the limits. In plain words, a macro can't:
+
+- Write a contract in another crate. MACROS.md gives the point of this one: "each contract of a crate is in that crate's source."
+- Write a contract into a `.rs` file, which is in the Rust dialect.
+- Write a contract when it's passed an item, such as a function or an impl. A derive may, unless a macro wrote its type.
+- Take a contract from its caller. Arguments can't hold a clause, ghost code, `#[total]` or `#[never_panics]`.
+- Build a mark out of pieces, or pass one on. The rule has to spell out `#[name]` itself. The one exception is a `#[partial]` at the start of its arguments.
+- Let its caller pick a clause's kind, or add a ghost member to its caller's impl.
+- Write a contract inside a body, such as on a closure or in a `prove!`.
+- Let its caller name a parameter of a function with clauses. A proved build refuses that with "beside a clause, each parameter must be a name or `_`".
+
+## Macros and the two dialects
+
+Rattle has two dialects: plain Rattle, where operators need proofs, and the Rust dialect, where they're checked at run time (see [Rattle Rust Dialect](/rust-dialect/)). Which rules does a macro's output follow? The dialect README answers: "What a macro writes has the settings of the module that calls it." So a macro's arithmetic leaves no goal where the dialect calls it, and needs a proof where plain Rattle calls it.
+
+The `tests/dialect/macros` test shows this from both sides. First, a crate of macros written in plain Rattle:
+
+```rust
+#[macro_export]
+macro_rules! low_byte {
+    ($value:expr) => { $value as u8 };
+}
+
+/// Its output would be refused in this module, which can't drop a `T`.
+#[macro_export]
+macro_rules! discarder {
+    ($name:ident) => {
+        fn $name<T>(_value: T) {}
+    };
+}
+```
+
+From [tests/dialect/macros/writers/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/macros/writers/src/lib.rt), lines 6 to 17.
+
+`discarder!` writes a function that takes a `T` and drops it. In plain Rattle, a type parameter is linear unless it has a `Drop` bound, so that function would be refused where the macro is defined. In the dialect, types are dropped with no `derive`, and the call from a dialect module, below, is fine. The same crate also has a macro that keeps its own dialect wherever it's called, by wrapping its output in a module that names one:
+
+```rust
+mod ported {
+    #![dialect(Rust)]
+
+    #[macro_export]
+    macro_rules! with_own_dialect {
+        ($name:ident) => {
+            mod $name {
+                #![dialect(Rust)]
+
+                pub fn saturate(value: f64) -> u8 {
+                    value as u8
+                }
+            }
+        };
+    }
+}
+```
+
+From the same file, lines 19 to 34.
+
+And here's the program that calls them:
+
+```rust
+writers::with_own_dialect!(written);
+
+mod ported {
+    #![dialect(Rust)]
+
+    writers::discarder!(discard);
+
+    pub fn wrap(value: u32) -> u8 {
+        discard(Box::new(value));
+        writers::low_byte!(value)
+    }
+}
+
+fn main() -> u8 {
+    written::saturate(300.0) - ported::wrap(300)
+}
+```
+
+From [tests/dialect/macros/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/macros/src/main.rt), lines 6 to 21.
+
+Work out the exit status with the dialect's rules, which the dialect README gives: a cast from a float to an integer saturates, and a cast between integers truncates.
+
+- `saturate(300.0)` runs in the dialect, so `300.0 as u8` saturates to 255.
+- `wrap(300)` runs `low_byte!` inside the dialect module `ported`, so `300 as u8` truncates to 44.
+- 255 minus 44 is 211.
+
+The test's [BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/macros/BUILD.bazel) expects status 211. It's built with `proved = False`, and its comment says why: "It owes goals, and has no proofs."
+
+## Seeing what a macro wrote
+
+When a macro doesn't do what you expect, look at its output. MACROS.md gives the command:
+
+```sh
+rattle expand ROOT --crate-name NAME --output FILE
+```
+
+It writes each expansion, with the value of each `$name` after the text that uses it.
+
+:::tip[When the compiler gives up]
+A macro's expansion may never end, so the compiler stops at a limit and refuses the crate. The reference says the error names the option that raises the limit, such as `--max-macro-depth`, and `rattle --help` lists them all. One you may hit by accident: a `vec!` that lists about 200,000 elements reaches the limit on macro steps. Raise `--max-macro-steps`, or write `Vec::from([..])`.
+:::
+
+A few corners the dialect README lists as unsupported:
+
+- An `include_str!` whose path comes from a macro, since included files are read before any macro expands.
+- Some calls of a macro that another macro defines, if a later `macro_rules!` has the same name.
+- A macro's call passed as an `$e:expr` has to write an expression. Pass it as `tt`s instead.
+- A format string has to be a literal, or a macro such as `concat!` that gives one (from the std README).
+
+:::caution[Read your dependencies' macros]
+The threat model says that someone has to read the contracts and specs a program relies on, including a dependency's, "whose macros can declare items in your crate, even `main`." It also notes that a dependency's macro can replace a prelude macro. Treat a dependency's macros as part of what you review.
+:::
+
+## Recap
+
+- You can write `macro_rules!` macros. There are no procedural macros.
+- What a macro writes is proved like your own code. Goals inside a macro's call start with the macro's name and a `!`, as in `let_double!overflow_add-twice`.
+- A variable a macro makes up stays apart from yours. In proofs it gets a `!`, so a plain name always means the caller's variable.
+- A macro's rules may write clauses and marks, with `$name`s that stand for numbers, booleans or items of `specs/`. A macro can't take a contract from its caller, or write one in another crate.
+- A macro's output gets the settings of the module that calls it, so the same macro can owe goals in plain Rattle and none in the dialect.
+
+Next up: [Rattle Standard Library](/standard-library/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "Which kind of macro can you write yourself in Rattle?",
+		options: ["Procedural macros", "macro_rules! macros", "Neither kind"],
+		answerIndex: 1,
+	},
+	{
+		question: "A goal comes from an addition inside a call of let_double!. How does its name start?",
+		options: ["With let_double! and the step's name", "With the name of the file", "It has no name, since macros are not proved"],
+		answerIndex: 0,
+	},
+	{
+		question: "A macro defined in plain Rattle writes a cast, and a module in the Rust dialect calls it. Which rules does the cast follow?",
+		options: ["Plain Rattle's, where the macro was defined", "None, since macro output is not checked", "The dialect's, since a macro's output gets the settings of the module that calls it"],
+		answerIndex: 2,
+	},
+]} />
+
+## Read more
+
+- [Contracts in macros](https://github.com/anthropics/rattle/blob/main/rattle/docs/MACROS.md): what a `$name` means in a clause, what a macro can't do, and `rattle expand`
+- [tests/programs/macros/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/src/main.rt): the four macros on this page, in one proved program
+- [tests/programs/macros/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/proofs/Lib.antt): the goals of code that macros wrote, by name
+- [Derivations](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): the section "Macros", on how goals and variables inside a call are named
+- [The dialect's README](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md): the section "Macros", and the forms around macros that aren't supported

@@ -1,0 +1,332 @@
+---
+title: Rattle Inline Assembly
+description: "How an asm fn pairs handwritten x86 machine code with a Rattle reference body, why both must meet one contract, and what asm! and the code can't do."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Now and then you know a faster way to write a loop than the compiler does, say by handling eight numbers at a time with vector instructions. Rattle has a place for that code, but it isn't Rust's `asm!` macro. You write a whole function as an `asm fn`: machine code for the processor, plus an ordinary Rattle body that computes the same thing. Both must meet the function's contract, and the build proves that the machine code does. This lesson starts with a two-instruction function and works up to a real AVX2 loop.
+
+## No `asm!`, an `asm fn` instead
+
+The guide's list of what's missing includes `asm!` and `core::arch`. So you can't drop a few instructions into the middle of a function, and there's no `core::arch` module to call into either.
+
+What you get instead is the `asm fn`. The [assembly README](https://github.com/anthropics/rattle/blob/main/rattle/logic/assembly/README.md) calls it "an ordinary function with machine code that is proved to give the same answer." It's meant for small routines, such as the inner loop of a calculation, that the compiler doesn't write well. The README calls those kernels. And it draws a firm line: "It is no way out of the language: the code can only compute on its arguments." No system calls, no threads, no writable statics. You'll see the full list of limits further down.
+
+## The smallest `asm fn`
+
+The test program `asm_identity` has, in its own words, "The smallest `asm fn`":
+
+```rust
+#[total]
+asm fn same(x: u8) -> u8
+    ensures { result ≡ x }
+    for "x86-64-v3" { specs.copy }
+{
+    x
+}
+
+fn main() -> u8
+    ensures { result ≡ 0 }
+{
+    same(0)
+}
+```
+
+From [tests/programs/asm_identity/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/asm_identity/src/main.rt), lines 6 to 18.
+
+- `asm fn same(x: u8) -> u8` is a normal signature with the extra word `asm`.
+- `ensures { result ≡ x }` is the contract: it returns its argument. `≡` means "is equal to".
+- `for "x86-64-v3" { specs.copy }` is new. It names the processor the code is written for, `x86-64-v3`, and where the code lives: `copy`, in the crate's `specs/`.
+- The body, `x`, is the **reference**: plain Rattle that computes the same answer as the machine code.
+- `main` calls `same(0)` and promises 0, and it can prove that from `same`'s contract alone.
+
+## The machine code is data
+
+Here's the code that `specs.copy` names:
+
+```text
+from RattleAssembly.Body use Body
+from RattleAssembly.Notation use mov, rax, rdi, reg, ret
+from std.List use [], ◌∷◌
+
+abbrev pub copy : Body
+copy = record { code = [ mov rax (reg rdi), ret ]; Claims = Unit }
+```
+
+From [tests/programs/asm_identity/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/asm_identity/specs/Lib.antt), lines 4 to 9.
+
+A **register** is a small named storage slot inside the processor, like `rax` or `rdi`. Rattle passes the first argument in `rdi` and expects the result in `rax`, so the whole function is two instructions:
+
+- `mov rax (reg rdi)` copies the argument into the result register. The destination comes first.
+- `ret` returns to the caller.
+
+The code is a `Body`, a record with two fields. `code` is the list of instructions. `Claims` is anything else the crate has to prove about the code, and `Unit` means nothing.
+
+Notice that the code isn't text in a string. The README says "The code is a term of AnTT, a list of instructions, so a function can unroll or generate it." It's a value like any other, built from names that `RattleAssembly.Notation` provides. You can also write the list right inside the braces after `for`, as `machine_code [ .. ]`, and import the instruction names with `ghost { from RattleAssembly.Mnemonics use … };`.
+
+## Proving the code
+
+The README's recipe has three steps:
+
+1. Write the code.
+2. Prove the reference, like any function.
+3. Prove that the code implements the contract, as `f-asm-by_hand`: name the answer, show that the contract allows it and no other, and run the code.
+
+Here's step 3 for `same`:
+
+```text
+pub same-asm-by_hand {𝓁} : assembly.same {𝓁}
+same-asm-by_hand _ x valid _ = record {
+  result = x;
+  left = tt;
+  is_valid = (valid.0, tt);
+  is_allowed = refl;
+  is_only = λ _ _ _ allowed. (allowed, refl);
+  computes = record {
+    floats_fit = omega;
+    runs = λ _ entered. performs _ _ (refl, refl) (returns (refl, entered.passes.0, tt));
+  };
+}
+```
+
+From [tests/programs/asm_identity/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/asm_identity/proofs/Lib.antt), lines 12 to 23.
+
+Read the field names against the recipe:
+
+- `result = x` names the answer.
+- `is_allowed = refl` shows that the contract allows it. The contract says `result ≡ x`, and `refl` proves that a thing equals itself.
+- `is_only` shows that the contract allows no other answer.
+- `computes.runs` runs the code. As their names suggest, `performs` and `returns`, both from `RattleAssembly.Machine`, walk through the two instructions, ending at the `ret`.
+
+Why "and no other"? This is the key idea of the whole feature. In the README's words, "The code and the reference meet one contract, which allows one answer." If only one answer is allowed, the machine code and the Rattle body have to agree wherever the `requires` holds, unless one of them aborts, for lack of heap or stack, say. Callers never look at either one. They see only the contract.
+
+## What runs, and when
+
+Which of the two bodies does your program actually run? It depends on the build:
+
+| Build | What runs |
+|---|---|
+| A proved build, for a processor that can run the code | The machine code, in place of the reference |
+| A build without proofs | The reference, as the interpreter does |
+| AVX-512 code, when neither its crate nor the program names that processor | The reference, and the verdict says so |
+
+For the first row, the README explains how the proof reaches real hardware. The program is proved with the code in place of the reference, running "on a small machine" that the logic defines. Then "The backend's proof shows that x86-64 follows that machine."
+
+## A real kernel: `add_scaled`
+
+The `assembly` test has a kernel worth reading. It adds `scale` times each element of `from` to the matching element of `to`:
+
+```rust
+#[total]
+asm fn add_scaled(to: &mut [u32], from: &[u32], scale: u32)
+    requires { length to.old ≡ length from.now }
+    ensures { specs.IsScaledSum to.old from.now scale to.new }
+    for "x86-64-v3" { specs.in_avx2 }
+{
+    let len = to.len();
+    let mut index = 0;
+    while index < len {
+        to[index] = to[index].wrapping_add(scale.wrapping_mul(from[index]));
+        index += 1;
+    }
+}
+```
+
+From [tests/programs/assembly/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/src/main.rt), lines 6 to 18.
+
+- `to.old` and `to.new` are the slice before and after the call. `from.now` is the slice being read.
+- The `requires` asks for two slices of the same length.
+- The reference body is a plain loop, with `wrapping_add` and `wrapping_mul` so the arithmetic wraps around instead of needing an overflow proof.
+
+The spec spells out the answer:
+
+```text
+abbrev pub at : List ℕ → (index : ℕ) → ℕ
+at all i = get_or all i 0
+
+abbrev pub scaled_sum : (to from : List ℕ) (scale index : ℕ) → ℕ
+scaled_sum to from scale i = (at to i + scale * at from i) % 2 ^ 32
+
+abbrev pub IsScaledSum : (to from : List ℕ) (scale : ℕ) (sum : List ℕ) → Type 0
+IsScaledSum to from scale sum =
+    (i : ℕ) → i < length to → at sum i ≡ scaled_sum to from scale i
+```
+
+From [tests/programs/assembly/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/specs/Lib.antt), lines 12 to 20.
+
+`at all i` is element `i`, or 0 past the end. `scaled_sum` is the new value of element `i`, and `% 2 ^ 32` keeps the low 32 bits, which is what wrapping arithmetic on a `u32` gives. `IsScaledSum` says every element below the length gets that value. That pins down each element exactly, with no room for a second answer.
+
+Now the machine code. The file's comment says it's "`add_scaled` in AVX2: eight elements at a time, and then the rest one by one." Here's the first half:
+
+```text
+-- `to` is in rdi and rsi, `from` in rdx and rcx, and `scale` in r8. rax is the index.
+abbrev pub code : List Instruction
+code =
+    vmovd 1 r8
+    ∷ vpbroadcast size32 1 (vreg 1)
+    ∷ mov rax (imm 0)
+    ∷ label blocks
+    ∷ lea rcx (at rax 8)
+    ∷ cmp rcx (reg rsi)
+    ∷ jcc above singles
+    ∷ vpmull size32 0 1 (vaddress (indexed rdx rax size32 0))
+    ∷ vpadd size32 0 0 (vaddress (indexed rdi rax size32 0))
+    ∷ vstore (indexed rdi rax size32 0) 0
+    ∷ mov rax (reg rcx)
+    ∷ jmp blocks
+```
+
+From [tests/programs/assembly/specs/AddScaled.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/specs/AddScaled.antt), lines 23 to 37.
+
+`∷` puts one instruction in front of a list, so this is one long list. Each slice arrives as two registers, its address and then its length, which is why `to` takes `rdi` and `rsi`.
+
+- The first two instructions put `scale` into vector register 1, in every lane.
+- `rax`, the index, starts at 0.
+- At `blocks`, the code works out `index + 8` and compares it with the length. If eight more elements don't fit, it jumps to `singles`.
+- Otherwise it multiplies eight elements of `from` by `scale`, adds the eight matching elements of `to`, stores the result back into `to`, moves the index on by 8 and loops.
+
+The second half:
+
+```text
+    ∷ label singles
+    ∷ cmp rax (reg rsi)
+    ∷ jcc above_or_equal finish
+    ∷ narrow (mov rcx (reg r8))
+    ∷ narrow (imul rcx (mem (indexed rdx rax size32 0)))
+    ∷ narrow (add rcx (mem (indexed rdi rax size32 0)))
+    ∷ store size32 (indexed rdi rax size32 0) rcx
+    ∷ inc rax
+    ∷ jmp singles
+    ∷ label finish
+    ∷ vzeroupper
+    ∷ ret
+    ∷ []
+
+abbrev pub body : Body
+body = record { code = code; Claims = Unit }
+```
+
+From the same file, lines 38 to 53.
+
+- At `singles`, the code handles what's left one element at a time, until the index reaches the length.
+- At `finish`, `vzeroupper` cleans up the vector registers and `ret` returns. The README explains that one: after using `ymm` or `zmm` registers, end with `vzeroupper`. "nothing requires it, but the caller's SSE code can be slow without it."
+
+The crate's `specs/Lib.antt` exports `body` under the name `in_avx2`, which is what the `for` clause names. The program's `sums` function calls `add_scaled` on 11 elements, so its doc comment says "Eight elements go through a vector, and three through the loop after it." The repo's expected output, from [tests/programs/assembly/output](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/output), is:
+
+Output:
+
+```text
+[15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+```
+
+The proof of the machine code is in [proofs/AddScaled.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/proofs/AddScaled.antt). The reference is proved separately, like any loop, with an invariant in `proofs/Invariants.antt`.
+
+## Running code inside a proof
+
+When a proof runs the code, two steps called `begin` and `run` work out what's left to show up to the next label. At each kind of instruction, you supply something:
+
+| At | You give |
+|---|---|
+| An access to memory | Which area it's in, a proof that it lies there, and the rest |
+| A conditional jump | A proof for both ways it can go |
+| A label | A proof `From` that label. For a loop, that's a lemma that calls itself on a smaller number. |
+| `ret` | That the saved registers, the result and each `&mut` are right |
+
+Areas count from 0: each reference in order, then the frame, then the arguments on the stack.
+
+## The calling convention
+
+Your code has to follow these rules, from the README:
+
+| What | Where |
+|---|---|
+| Arguments | `rdi`, `rsi`, `rdx`, `rcx`, `r8` and `r9`, and then on the stack |
+| A slice | Its address, and then its length |
+| Floats | Vector registers, at most eight |
+| The result | `rax`, or vector register 0 for a float |
+| Must be restored before returning | `rbx`, `rbp`, `rsp`, and `r12` to `r15` |
+| Its frame, the memory it may use for itself | The 1,024 bytes below `rsp` |
+
+The bits above a value's own size are arbitrary, so don't count on them being zero.
+
+## What the code can't do
+
+The README's list of limits is long. These are the ones you'll hit first:
+
+- **Only plain computation.** The function is total and not generic. It takes and returns scalars of up to 64 bits, and may borrow scalars, arrays, slices, `Simd`s and some structs. It calls nothing, and can't read past the end of a slice.
+- **The reference is held to the same rule.** A program's verdict refuses a reference that can reach a system call, a thread, an atomic, a writable static or an indirect call. The test script for `asm_identity` checks this: a reference that changes a static, or one that unparks its own thread, must fail with "may only compute".
+- **A small instruction set.** There's no `push`, `pop` or integer division, and no AES, SHA or ADX. On a single float, only `add`, `sub`, `mul`, `div` and `fmadd231` work.
+- **Some flags are unknown.** The model leaves some processor flags unknown that x86-64 defines, and code that tests one gets the goal `⊥`, which means false and can't be proved.
+- **Size.** A few thousand instructions work. With 30,000, AnTT runs out of stack.
+- **Never inlined.** The README notes that the code "doesn't pay for a few instructions."
+- **No signal handlers.** A handler would overwrite the frame, so no verdict covers a program that has one.
+- **No timing claims.** "Nothing defines constant time yet."
+
+## Other processors: AVX-512
+
+Code for AVX-512 names a wider processor, `"x86-64-v4+vbmi2+vnni+vpopcntdq"`, and has to use `zmm` or `k` registers. It runs only if its crate and the program both name that processor, and the verdict then holds only on such processors. Elsewhere, the README warns, it "may die by `SIGILL`, as a panic does." The `avx512` test builds the same program both ways:
+
+```python
+program_test(
+    name = "avx512",
+    optimize_too = True,
+    output = "output",
+    processor = "x86-64-v4+vbmi2+vnni+vpopcntdq",
+    deps = ["//library/std"],
+)
+
+# Without the processor, the reference runs.
+program_test(
+    name = "avx512.v3",
+    interpret = False,
+    output = "output",
+    deps = ["//library/std"],
+)
+```
+
+From [tests/programs/assembly/avx512/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/avx512/BUILD.bazel), lines 6 to 20.
+
+Both tests compare against the same `output` file. That's the "one answer" rule at work: whichever body runs, the printed result is the same.
+
+:::caution[What you're trusting]
+The proof checks the code against Rattle's own description of each instruction. The programs README lists `logic/assembly` and `logic/routines` among the trusted definitions for an `asm fn`, and the threat model adds the command line's passing on of the code's bytes. If those were wrong, the threat model says, a program could "Run code that doesn't do what was proved." The backend's proof does check the description of each instruction against the model of x86-64. Code that uses a NaN's bits also rests on the x86 model's choice of NaN, which for AMD's processors is an assumption.
+:::
+
+## Recap
+
+- Rattle has no `asm!` and no `core::arch`. An `asm fn` holds machine code for a whole function, beside a Rattle reference body.
+- The code is AnTT data, a list of instructions, written in a crate's `specs/` or after `for`.
+- The code and the reference meet one contract that allows one answer, so they must agree. You prove that as `f-asm-by_hand`.
+- A proved build for the right processor runs the machine code. A build without proofs runs the reference.
+- The code can only compute on its arguments, and so can the reference: no system calls, threads, atomics or writable statics.
+
+Next up: [Rattle Macros](/macros/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "What does Rattle offer in place of the asm! macro?",
+		options: ["An asm fn: a whole function of machine code beside a Rattle reference body", "Nothing, machine code is not allowed", "The core::arch intrinsics"],
+		answerIndex: 0,
+	},
+	{
+		question: "What runs in a build without proofs of a program that has an asm fn?",
+		options: ["The machine code", "The Rattle reference body", "Neither, such a build is refused"],
+		answerIndex: 1,
+	},
+	{
+		question: "Which of these may the reference body of an asm fn do?",
+		options: ["Make a system call", "Change a static", "Compute on its arguments"],
+		answerIndex: 2,
+	},
+]} />
+
+## Read more
+
+- [The assembly README](https://github.com/anthropics/rattle/blob/main/rattle/logic/assembly/README.md): how to write one, the calling convention, structs, AVX-512 and every limit
+- [tests/programs/asm_identity/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/asm_identity/src/main.rt): the smallest `asm fn`, with its specs and proof beside it
+- [tests/programs/assembly/specs/AddScaled.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/specs/AddScaled.antt): a real AVX2 kernel as a list of instructions
+- [tests/programs/assembly/proofs/AddScaled.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/proofs/AddScaled.antt): the proof that this kernel meets its contract
+- [The threat model's details](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL_DETAILS.md): what a proved executable runs, and what an `asm fn` adds to the trusted base
