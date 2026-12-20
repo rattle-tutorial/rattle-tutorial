@@ -1,0 +1,180 @@
+/* ============================================================
+   Rattle Tutorial: black & white theme with a green accent
+   Overrides Starlight's default color variables.
+   ============================================================ */
+
+/* ---- Dark mode (default): black background, white text ---- */
+:root {
+	/* Logo green accent */
+	--sl-color-accent-low: #16330a;
+	--sl-color-accent: #7ed957;
+	--sl-color-accent-high: #7ed957; /* logo green: title, links, buttons in dark mode */
+
+	/* Wider content area so the article uses the screen instead of leaving
+	   big empty margins (Starlight's default is a narrow 45rem). */
+	--sl-content-width: 66rem;
+
+	/* Neutral (true) grayscale, no blue tint */
+	--sl-color-white: #ffffff;
+	--sl-color-gray-1: #e6e6e6;
+	--sl-color-gray-2: #c2c2c2;
+	--sl-color-gray-3: #8f8f8f;
+	--sl-color-gray-4: #5c5c5c;
+	--sl-color-gray-5: #3a3a3a;
+	--sl-color-gray-6: #2b2b2b;
+	--sl-color-gray-7: #1a1a1a;
+	--sl-color-black: #0d0d0d;
+}
+
+/* ---- Light mode: white background, black text ---- */
+:root[data-theme='light'] {
+	--sl-color-accent-low: #e3f6d6;
+	--sl-color-accent: #2f7a12;
+	--sl-color-accent-high: #1d4d0b;
+
+	--sl-color-white: #1a1a1a; /* used as primary text color in light mode */
+	--sl-color-gray-1: #2b2b2b;
+	--sl-color-gray-2: #3a3a3a;
+	--sl-color-gray-3: #5c5c5c;
+	--sl-color-gray-4: #8f8f8f;
+	--sl-color-gray-5: #c2c2c2;
+	--sl-color-gray-6: #e6e6e6;
+	--sl-color-gray-7: #f5f5f5;
+	--sl-color-black: #ffffff; /* used as page background in light mode */
+}
+
+/* ---- Active sidebar item: bold + accent marker (W3Schools-style) ---- */
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover {
+	color: var(--sl-color-accent-high);
+	background-color: var(--sl-color-accent-low);
+	font-weight: 600;
+	border-left: 3px solid var(--sl-color-accent);
+}
+
+/* ---- Make the sidebar expand/collapse control obvious ----
+   Each category ("Getting Started", "Basics", ...) is a collapsible group.
+   Style its summary row so it clearly looks clickable, and give the caret
+   the accent color so it reads as an expand/collapse toggle. */
+.sidebar-content summary {
+	padding-block: 0.35rem;
+	border-radius: 0.375rem;
+	cursor: pointer;
+}
+.sidebar-content summary:hover {
+	background-color: var(--sl-color-gray-7);
+}
+.sidebar-content .caret {
+	color: var(--sl-color-accent);
+	width: 1.35rem;
+	height: 1.35rem;
+	transition: transform 0.15s ease;
+}
+
+/* ---- Prev/Next pagination cards: hover lift + accent arrow ---- */
+.pagination-links a {
+	border-color: var(--sl-color-gray-5);
+	border-radius: 0.75rem;
+	transition:
+		border-color 0.15s ease,
+		background-color 0.15s ease,
+		transform 0.15s ease,
+		box-shadow 0.15s ease;
+}
+.pagination-links a:hover {
+	border-color: var(--sl-color-accent);
+	background-color: var(--sl-color-accent-low);
+	transform: translateY(-2px);
+	box-shadow: 0 8px 20px rgba(0, 0, 0, 0.15);
+}
+.pagination-links svg {
+	color: var(--sl-color-accent);
+	transition: transform 0.15s ease;
+}
+.pagination-links a[rel='next']:hover svg {
+	transform: translateX(4px);
+}
+.pagination-links a[rel='prev']:hover svg {
+	transform: translateX(-4px);
+}
+
+/* The "Next"/"Previous" label reads as a small uppercase kicker;
+   .link-title (the actual page name) resets back to normal styling. */
+.pagination-links a > span {
+	font-size: var(--sl-text-xs);
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	font-weight: 600;
+	color: var(--sl-color-gray-3);
+}
+.pagination-links .link-title {
+	display: inline-block;
+	margin-top: 0.15rem;
+	text-transform: none;
+	letter-spacing: normal;
+	font-size: var(--sl-text-xl);
+	font-weight: 600;
+	color: var(--sl-color-white);
+}
+
+/* ---- "Try it Yourself" button ---- */
+.try-it {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	margin: 1.25rem 0 2rem;
+	padding: 0.5rem 1rem;
+	font-size: var(--sl-text-sm);
+	font-weight: 600;
+	color: #fff;
+	background-color: var(--sl-color-accent);
+	border-radius: 0.375rem;
+	text-decoration: none;
+	transition: opacity 0.15s ease;
+}
+.try-it:hover {
+	opacity: 0.85;
+	color: #fff;
+	text-decoration: none;
+}
+
+/* ---- Remove the "On this page" ToC column and reclaim its empty space ----
+   Starlight still renders (and reserves width for) the right sidebar whenever
+   a page has headings. We hide that column and let the article expand to fill
+   the full width between the left nav and the page edge. */
+@media (min-width: 72rem) {
+	.right-sidebar-container {
+		display: none !important;
+	}
+	[data-has-sidebar][data-has-toc] .main-pane {
+		width: calc(100% - var(--sl-sidebar-width)) !important;
+		--sl-content-margin-inline: auto;
+	}
+}
+
+/* ---- Branding: keep the logo and home-page hero image modest ---- */
+.site-title img {
+	height: 1.6rem;
+}
+.hero > img {
+	width: min(45%, 10rem);
+}
+@media (min-width: 50rem) {
+	.hero {
+		padding-block: clamp(1.5rem, calc(0.5rem + 5vmin), 4rem);
+	}
+	.hero > img {
+		width: min(100%, 13rem);
+	}
+}
+
+/* ---- Main buttons ("Start learning"): logo green with black text, in light and dark mode ---- */
+.sl-link-button.primary,
+.sl-link-button.primary:hover {
+	background-color: #7ed957;
+	border-color: #7ed957;
+	color: #141414;
+}
+.sl-link-button.primary:hover {
+	opacity: 0.9;
+}

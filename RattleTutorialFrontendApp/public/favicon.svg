@@ -1,0 +1,9 @@
+<svg role="img" aria-label="Rattle Tutorial logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" rx="28" fill="#141414"/>
+<g fill="#7ed957" transform="rotate(-40 100 100)">
+	<rect x="22" y="66" width="40" height="68" rx="14"/>
+	<rect x="68" y="72" width="34" height="56" rx="12"/>
+	<rect x="108" y="78" width="28" height="44" rx="10"/>
+	<rect x="142" y="84" width="22" height="32" rx="8"/>
+	<rect x="170" y="90" width="14" height="20" rx="6"/>
+</g>
+</svg>

@@ -1,0 +1,136 @@
+---
+// Renders a short multiple-choice quiz. Click an option to see if it's
+// right: no page reload, no backend, just client-side JS.
+interface Question {
+	question: string;
+	options: string[];
+	answerIndex: number;
+}
+interface Props {
+	title?: string;
+	questions: Question[];
+}
+const { title = 'Quick check', questions } = Astro.props;
+---
+
+<div class="quiz">
+	<p class="quiz-title">{title}</p>
+	{
+		questions.map((q, qi) => (
+			<div class="quiz-question">
+				<p class="quiz-q-text">
+					{qi + 1}. {q.question}
+				</p>
+				<div class="quiz-options">
+					{q.options.map((opt, oi) => (
+						<button type="button" class="quiz-option" data-correct={oi === q.answerIndex}>
+							{opt}
+						</button>
+					))}
+				</div>
+				<p class="quiz-feedback" hidden />
+			</div>
+		))
+	}
+	<p class="quiz-score">
+		Score: <span class="quiz-score-value">0</span> / {questions.length}
+	</p>
+</div>
+
+<script>
+	document.querySelectorAll<HTMLElement>('.quiz').forEach((quiz) => {
+		let score = 0;
+		const scoreEl = quiz.querySelector('.quiz-score-value')!;
+		quiz.querySelectorAll<HTMLElement>('.quiz-question').forEach((qEl) => {
+			const buttons = qEl.querySelectorAll<HTMLButtonElement>('.quiz-option');
+			const feedback = qEl.querySelector<HTMLElement>('.quiz-feedback')!;
+			let answered = false;
+			buttons.forEach((btn) => {
+				btn.addEventListener('click', () => {
+					if (answered) return;
+					answered = true;
+					const isCorrect = btn.dataset.correct === 'true';
+					if (isCorrect) score++;
+					buttons.forEach((b) => {
+						b.disabled = true;
+						if (b.dataset.correct === 'true') b.classList.add('is-correct');
+						else if (b === btn) b.classList.add('is-wrong');
+					});
+					feedback.hidden = false;
+					feedback.textContent = isCorrect
+						? 'Correct!'
+						: 'Not quite. The right answer is highlighted.';
+					scoreEl.textContent = String(score);
+				});
+			});
+		});
+	});
+</script>
+
+<style>
+	.quiz {
+		margin: 1.5rem 0 2rem;
+		padding: 1.25rem 1.5rem;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.75rem;
+		background-color: var(--sl-color-gray-7);
+	}
+	.quiz-title {
+		margin: 0 0 1rem;
+		font-size: var(--sl-text-sm);
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--sl-color-accent-high);
+	}
+	.quiz-question {
+		margin-bottom: 1.25rem;
+	}
+	.quiz-q-text {
+		margin: 0 0 0.6rem;
+		font-weight: 600;
+	}
+	.quiz-options {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+	.quiz-option {
+		padding: 0.4rem 0.85rem;
+		font-size: var(--sl-text-sm);
+		font-family: inherit;
+		color: var(--sl-color-white);
+		background-color: var(--sl-color-gray-6);
+		border: 1px solid var(--sl-color-gray-4);
+		border-radius: 0.375rem;
+		cursor: pointer;
+		transition:
+			border-color 0.15s ease,
+			background-color 0.15s ease;
+	}
+	.quiz-option:hover:not(:disabled) {
+		border-color: var(--sl-color-accent);
+	}
+	.quiz-option:disabled {
+		cursor: default;
+	}
+	.quiz-option.is-correct {
+		border-color: #2f9e44;
+		background-color: rgba(47, 158, 68, 0.2);
+	}
+	.quiz-option.is-wrong {
+		border-color: #e03131;
+		background-color: rgba(224, 49, 49, 0.2);
+	}
+	.quiz-feedback {
+		margin: 0.5rem 0 0;
+		font-size: var(--sl-text-sm);
+		color: var(--sl-color-gray-2);
+	}
+	.quiz-score {
+		margin: 0;
+		padding-top: 0.75rem;
+		border-top: 1px dashed var(--sl-color-gray-5);
+		font-weight: 600;
+	}
+</style>
