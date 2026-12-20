@@ -1,0 +1,369 @@
+---
+title: Rattle Trait Laws & Named Impls
+description: "Why a handwritten PartialEq or Ord in Rattle has to prove its laws in specs/Impls.antt and proofs/Impls.antt, and how named impls give one type several orders."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Sorting, heaps and search trees all lean on one quiet assumption: that comparing two values behaves like an order. If `a` comes before `b`, and `b` comes before `c`, then `a` comes before `c`. That rule is called **transitivity**, and it's one of an order's **laws**, the rules a trait promises for every value. In plain Rattle, a handwritten `PartialEq` or `Ord` has to prove that it's lawful. Named impls, in the second half, go one step further: they let one type have several orders at once.
+
+## Which comparisons have laws
+
+The dialect README states it directly: "Rattle's `PartialEq`, `Eq`, `PartialOrd`, `Ord` and `Hash` have laws." In the Rust dialect, the same names mean loose versions from `std::lang::rust`, such as `LooseOrd`, which have none.
+
+So what does a lawful impl owe? The core README says an impl of a comparison or of `Hash` "owes the function that it computes, and that function's laws." Two things, then:
+
+- **The function.** What the method returns for each pair of values, written in AnTT.
+- **The laws.** Proofs that this function behaves, for example that the order is transitive.
+
+If you derive the traits, you write neither. A derived `PartialEq`, `Eq`, `PartialOrd`, `Ord` or `Hash` "gets its ghost members, its laws and its method's proof from its fields' impls", in the contract reference's words. The same section lists the cases where a derive can't do it, such as a type with an `impl Owns` or one with a written impl of one of the trait's supertraits. Then you write the impl, and the proofs, yourself.
+
+## A handwritten order: the earliest job
+
+The dialect test `earliest` writes an order by hand:
+
+```rust
+//! A lawful order in a heap. `specs/Impls.antt` has that order, and `proofs/Impls.antt` its laws.
+
+use std::cmp::Ordering;
+use std::lang::rust::native::{BinaryHeap, Eq, Ord, PartialEq, PartialOrd};
+
+struct Job {
+    due: u32,
+    name: u8,
+}
+```
+
+From [tests/dialect/earliest/src/main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/earliest/src/main.rs), lines 4 to 12.
+
+This is a `.rs` file, so it's in the Rust dialect, where comparisons are loose. The `use std::lang::rust::native::...` line changes that for this file. The dialect README: "To tighten a type, import the traits from `std::lang::rust::native`. Its derives and impls are then the lawful ones." `BinaryHeap` comes from the same module.
+
+Here are the four impls:
+
+```rust
+impl PartialEq for Job {
+    fn eq(&self, other: &Self) -> bool {
+        self.due == other.due
+    }
+}
+
+impl Eq for Job {}
+```
+
+From the same file, lines 14 to 20.
+
+```rust
+impl PartialOrd for Job {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Job {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other.due.cmp(&self.due)
+    }
+}
+```
+
+From the same file, lines 22 to 32.
+
+- `eq` looks only at `due`. Two jobs due at the same time are equal for this order, whatever their names.
+- `impl Eq for Job {}` has no methods, but it still owes a law, as the proofs below show.
+- `partial_cmp` wraps `cmp` in `Some`.
+- `cmp` compares `other.due` with `self.due`. That's the reverse of the usual order, so the earlier a job is due, the greater it counts.
+
+And the program that uses it:
+
+```rust
+fn main() {
+    let mut jobs = BinaryHeap::new();
+    jobs.push(Job { due: 5, name: 1 });
+    jobs.push(Job { due: 2, name: 2 });
+    jobs.push(Job { due: 9, name: 3 });
+    assert!(jobs.pop().unwrap().name == 2);
+}
+```
+
+From the same file, lines 34 to 40.
+
+Three jobs go in, due at 5, 2 and 9. The `assert!` expects `pop` to hand back job 2, the one due first. Under this reversed order, that's the greatest job.
+
+## specs/Impls.antt: what the order is
+
+The function that `cmp` computes is written in the crate's `specs/Impls.antt`:
+
+```text
+use Rattle.core.specs.Traits.Cmp as cmp
+from Rattle.earliest.types use Job
+from std.Bool use Bool
+from std.Option use Option, some
+
+abbrev pub impl-Ord-for-Job-cmp : Job → Job → cmp.Ordering
+impl-Ord-for-Job-cmp x y = cmp.nat_cmp y.due x.due
+
+abbrev pub impl-PartialEq-for-Job-eq : Job → Job → Bool
+impl-PartialEq-for-Job-eq x y = cmp.is_eq (impl-Ord-for-Job-cmp x y)
+
+abbrev pub impl-PartialOrd-for-Job-partial_cmp : Job → Job → Option cmp.Ordering
+impl-PartialOrd-for-Job-partial_cmp x y = some (impl-Ord-for-Job-cmp x y)
+```
+
+From [tests/dialect/earliest/specs/Impls.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/earliest/specs/Impls.antt), lines 4 to 16.
+
+- `use Rattle.core.specs.Traits.Cmp as cmp` brings in core's comparison specs under the short name `cmp`.
+- `impl-Ord-for-Job-cmp` is the function that `Ord`'s `cmp` computes for `Job`. The name spells out the impl and the method.
+- `Job → Job → cmp.Ordering` is its type: it takes two jobs and gives an ordering.
+- `cmp.nat_cmp y.due x.due` compares two natural numbers, `y.due` first. It mirrors the body, `other.due.cmp(&self.due)`.
+- `eq` and `partial_cmp` are defined from `cmp`. Two jobs are equal when `cmp` says they tie (`cmp.is_eq`), and `partial_cmp` is `some` of `cmp`.
+- `abbrev pub` makes each a public definition that proofs can compute with.
+
+The contract reference's rule: "A function goes in `specs/`, and a law in `proofs/`." The methods' bodies still have to compute these functions, and that's a goal too. This crate's `proofs/Lib.antt` only turns on the default tactic, which tries every goal you haven't answered, so it handles those.
+
+## proofs/Impls.antt: the laws
+
+The laws live in `proofs/Impls.antt`. The main one comes first:
+
+```text
+pub impl-Ord-for-Job-total : cmp.IsTotalOrder impls.impl-Ord-for-Job-cmp
+impl-Ord-for-Job-total = laws.total_on (λ (job : Job). job.due) (laws.backward laws.nat_total)
+```
+
+From [tests/dialect/earliest/proofs/Impls.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/earliest/proofs/Impls.antt), lines 12 and 13.
+
+- After the `:` comes the law: core's `IsTotalOrder`, applied to the function from `specs/Impls.antt`, which this file imports as `impls`. Going by its name, it says that `cmp` is a total order. That's the kind of law the guide means when it says an order must be transitive.
+- After the `=` comes the proof, built from three lemmas in core. Read them by their names: start from the total order on natural numbers (`nat_total`), turn it around (`backward`), and carry it over to jobs through their `due` field (`total_on`). It's the same recipe that `cmp` was built from.
+- The contract reference uses this very name. An impl owes each ghost member that has no default and no line, and "The error names it, as in `impl-Ord-for-Job-total`." So if you leave this law out, the build tells you its name.
+
+Lines 15 to 22 of the same file add two small laws: `partial_cmp` agrees with `cmp`, and so does `eq`. Both are proved by `refl`, because `specs/Impls.antt` defined them that way. Then the other traits get theirs:
+
+```text
+pub impl-PartialEq-for-Job-laws : cmp.IsPartialEquivalence impls.impl-PartialEq-for-Job-eq
+impl-PartialEq-for-Job-laws = partial_laws.of_ties impl-Ord-for-Job-total
+
+pub impl-Eq-for-Job-laws : cmp.IsEquivalence impls.impl-PartialEq-for-Job-eq
+impl-Eq-for-Job-laws = laws.ties impl-Ord-for-Job-total
+
+pub impl-PartialOrd-for-Job-laws :
+    cmp.IsPartialOrder impls.impl-PartialEq-for-Job-eq impls.impl-PartialOrd-for-Job-partial_cmp
+impl-PartialOrd-for-Job-laws = partial_laws.of_total impl-Ord-for-Job-total
+```
+
+From the same file, lines 24 to 32.
+
+- `PartialEq` owes a partial equivalence, `Eq` a full equivalence, and `PartialOrd` a partial order.
+- Every proof here starts from `impl-Ord-for-Job-total`. Once the total order is proved, the rest follows from it.
+
+Why split the work over two files? The contract reference explains: "A proof's answer is put in an opaque definition, whose type is fixed without it. So whatever is proved holds for any answer of that type, and no proof picks what a contract means." In plain words, `specs/Impls.antt` says what the order is, and that's something a reader has to read and agree with. `proofs/Impls.antt` only shows that the order is lawful. Contracts see each of its answers as a sealed box, so nothing in `proofs/` can change what a contract says. The threat model is written with this in mind. It treats the author of `proofs/` as someone "who may be wrong, lazy or looking for a shortcut within the language."
+
+:::tip[Which edits recheck what]
+Editing a function in `specs/Impls.antt` rechecks the crates above yours. Editing the proof of a law doesn't, with two exceptions that the contract reference names: a proof that adds an `unfolding` line to a public lemma, and a module's first use of a native extension.
+:::
+
+## Named impls: one type, several orders
+
+A lawful order is still just one order. What if you want to sort points by `x` in one place and by `y` in another? The orders README starts with the rule: "A type has at most one default impl of a trait, next to the type or the trait. Any module of any crate may add impls that have names." Its examples:
+
+```rust
+pub impl PartialOrd for Point as ByX { .. }
+pub impl Ord for Point as ByX { .. }
+pub impl<T: Key> Key for T as Reversed { .. }
+```
+
+From [tests/programs/orders/README.md](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/orders/README.md), lines 6 to 8.
+
+- `as ByX` gives the impl a name. The `{ .. }` stands for the body, as the README writes it.
+- The third line is generic: `Reversed` is a named impl of `Key` for any `T: Key`.
+
+The `orders` test builds a program from four crates. The `sorted` crate has the trait and the type:
+
+```rust
+pub trait Key {
+    ghost key_of: { Self → ℕ };
+
+    fn key(&self) -> u8
+        ensures { result ≡ key_of self.now };
+}
+
+/// By default, no point comes before another.
+impl Key for Point {
+    ghost key_of = { λ _. 0 };
+
+    fn key(&self) -> u8 {
+        0
+    }
+}
+```
+
+From [tests/programs/orders/sorted/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/orders/sorted/src/lib.rt), lines 12 to 26.
+
+- `Key` has a ghost member, `key_of`, a function from the type to a natural number, and `key` must return it. Ghost members are covered in [Rattle Invariants & Models](/invariants-and-models/).
+- The default impl gives every point the key 0.
+
+```rust
+/// The impl is part of its type.
+#[derive(Clone, Copy)]
+#[keyed_by(Key)]
+pub struct Pair<T: Key> {
+    pub low: T,
+    pub high: T,
+}
+```
+
+From the same file, lines 28 to 34.
+
+- `#[keyed_by(Key)]`, with the bound `T: Key`, makes the impl part of the type. The README: "The attribute says that a type's contents depend on an impl. With the bound as well, the type holds that impl." So a `Pair` sorted by one order and a `Pair` sorted by another are different types.
+- `Pair::new`, just below in the file, puts the smaller key in `low`, and its `ensures` says so in terms of `T-Key.key_of`. `gap` returns the high key minus the low one.
+
+Another crate adds an order by `x`:
+
+```rust
+pub impl Key for Point as ByX {
+    ghost key_of = { λ it. it.x };
+
+    fn key(&self) -> u8 {
+        self.x
+    }
+}
+```
+
+From [tests/programs/orders/across/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/orders/across/src/lib.rt), lines 8 to 14.
+
+The file's comment: "An impl of another crate's trait, for another crate's type." The `across` crate owns neither `Key` nor `Point`, and it can still add this. A third crate, `up`, adds `ByY` the same way, keyed by `y`, and a generic one:
+
+```rust
+pub impl<T: Key> Key for T as Reversed {
+    ghost key_of = { λ it. 255 - T-Key.key_of it };
+
+    fn key(&self) -> u8 {
+        255 - T::key(self)
+    }
+}
+```
+
+From [tests/programs/orders/up/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/orders/up/src/lib.rt), lines 16 to 22.
+
+`Reversed` turns any key around: the key is 255 minus the inner key, and the ghost `key_of` says the same. The crate's opening comment: "Two more, from a crate that doesn't know `across`."
+
+Finally, the app crate uses all three orders:
+
+```rust
+fn main() -> u8
+    ensures { result ≡ 19 }
+{
+    let (a, b) = (Point { x: 9, y: 1 }, Point { x: 2, y: 3 });
+
+    let across = Pair::<across::ByX>::new(a, b);
+    let down: Pair<Reversed<up::ByY>> = Pair::new(a, b);
+    let unsorted = Pair::new(a, b);
+
+    across.gap() + down.low.y + unsorted.low.x
+}
+```
+
+From [tests/programs/orders/app/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/orders/app/src/main.rt), lines 9 to 19.
+
+- `Pair::<across::ByX>` names the impl where a type would go. The README's rule for a call like `max::<ByX>(a, b)`: "The parameter is `Point`, and the name meets each of its bounds that it can." So `T` is `Point`, and its `Key` is `ByX`.
+- `Pair<Reversed<up::ByY>>` is the reverse of the order by `y`.
+- `Pair::new(a, b)` with no name uses the default impl.
+
+Work it out. By `x`, the keys are 9 and 2, so `low` is `b` and the gap is 7. Reversed by `y`, the keys are 254 and 252, so `low` is `b` again, and its `y` is 3. By default both keys are 0, so `low` stays `a`, whose `x` is 9. That's 7 + 3 + 9 = 19, which is `main`'s `ensures` and the exit status that the test's `BUILD.bazel` expects. None of the four crates has a proof written by hand: each `proofs/Lib.antt` only turns on the default tactic.
+
+## What the compiler refuses
+
+Since the impl is part of the type, mixing two orders is a type error, found before any proof runs. From the test's error cases:
+
+```rust
+fn by_x(point: Point) -> Pair<across::ByX> {
+    Pair::new(point, point)
+}
+
+fn under_another_order(point: Point) -> Pair<up::ByY> {
+    by_x(point)
+}
+```
+
+From [tests/programs/orders/errors/bodies.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/orders/errors/bodies.rt), lines 6 to 12. The repo's expected error, from [bodies.stderr](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/orders/errors/bodies.stderr), lines 1 to 5:
+
+```text
+error: expected `Pair<ByY>`, found `Pair<ByX>`
+  --> bodies.rt:11:5
+   |
+11 |     by_x(point)
+   |     ^^^^^^^^^^^
+```
+
+Inside a named impl, a method call on `self` can be ambiguous:
+
+```rust
+impl Key for Point as Halved {
+    fn key(&self) -> u8 {
+        self.key() / 2
+    }
+}
+```
+
+From the same `bodies.rt`, lines 44 to 48, with the expected error from `bodies.stderr`, lines 43 to 47:
+
+```text
+error: this could mean two impls, so call it through `Self::` or the type's own name
+  --> bodies.rt:46:14
+   |
+46 |         self.key() / 2
+   |              ^^^
+```
+
+The README gives the rule behind it: in a named impl, `Self` stands for the name wherever it can, so `Self::cmp` is the named impl's own and `Point::cmp` is the module's. "`self.cmp(..)` could mean either, so it is an error."
+
+## Rules worth knowing
+
+From the orders README and the contract reference:
+
+- Impls in one module may share a name, if they have the same parameters, type and visibility.
+- Unsafe traits take no names. Nor do the traits that the compiler uses by itself, such as `Drop`, `Clone`, `Deref`, `Index` and `Fn`.
+- A private `use`, such as `use orders::ByX;`, makes the name the module's default. A declaration, a glob or a `pub use` doesn't.
+- A name can't meet a bound whose operation is built in, such as `u8: PartialEq`.
+- You can't name a bound, so a function over two orders takes two type parameters.
+- A derive that would call a named impl leaves a goal, which is false unless that impl agrees with the unnamed one.
+
+:::caution[Named impls and the dialect's maps]
+The orders README warns: "A named impl can still reach the dialect's maps and sets." Plain Rattle's collections hold their impl, but the dialect's don't, and the check that keeps names out reads only a callee's header. Such a map stays memory safe, and the program can get a verdict, but its keys may be out of order or repeated.
+:::
+
+## Recap
+
+- Plain Rattle's `PartialEq`, `Eq`, `PartialOrd`, `Ord` and `Hash` have laws. The dialect's loose versions have none, unless a file imports the lawful ones from `std::lang::rust::native`.
+- A derived comparison gets its function, laws and proofs from its fields' impls. A handwritten one owes them.
+- The function goes in `specs/Impls.antt`, and the laws in `proofs/Impls.antt`. Contracts see the proofs only as opaque answers.
+- A named impl, such as `impl Ord for Point as ByX`, may be added by any module of any crate.
+- With `#[keyed_by(..)]` and the bound, a type holds its impl, so a `Pair` under one order is a different type from a `Pair` under another.
+
+Next up: [Rattle Unsafe Code](/unsafe-code/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "Where does a handwritten Ord impl state the function that cmp computes?",
+		options: ["In proofs/Impls.antt", "In specs/Impls.antt", "In a doc comment on the impl"],
+		answerIndex: 1,
+	},
+	{
+		question: "What does a derived PartialEq, Eq, PartialOrd or Ord get from its fields' impls?",
+		options: ["Its ghost members, its laws and its method's proof", "Nothing, since derived comparisons have no laws", "Only its laws, and you write the rest"],
+		answerIndex: 0,
+	},
+	{
+		question: "Why are Pair with ByX and Pair with Point different types in the orders test?",
+		options: ["Because ByX is a struct of its own", "Because named impls work only inside one crate", "Because Pair has keyed_by(Key) and the bound T: Key, so it holds its impl"],
+		answerIndex: 2,
+	},
+]} />
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): "Other features", with trait laws and named impls
+- [Named impls](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/orders/README.md): every rule for declaring and using a named impl, and for types that hold one
+- [Contracts](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): "Members that an impl leaves out" and "Derived comparisons and hashes"
+- [tests/dialect/earliest/proofs/Impls.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/earliest/proofs/Impls.antt): the laws of a handwritten order, in 32 lines
+- [The Rust dialect](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md): "Comparisons", on loose and lawful traits

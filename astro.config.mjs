@@ -140,6 +140,8 @@ export default defineConfig({
 					items: [
 						{ label: 'Rattle Async & Pinning', slug: 'async-and-pinning' },
 						{ label: 'Rattle SIMD', slug: 'simd' },
+						{ label: 'Rattle Closure Contracts', slug: 'closure-contracts' },
+						{ label: 'Rattle Trait Laws & Named Impls', slug: 'trait-laws' },
 						{ label: 'Rattle Unsafe Code', slug: 'unsafe-code' },
 						{ label: 'Rattle Inline Assembly', slug: 'inline-assembly' },
 						{ label: 'Rattle Macros', slug: 'macros' },

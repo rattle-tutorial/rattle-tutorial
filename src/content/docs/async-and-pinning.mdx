@@ -1,6 +1,6 @@
 ---
 title: Rattle Async & Pinning
-description: "How Rattle polls futures through &pin mut, what pin fields and the Pin aliases mean, how async blocks take clauses, what canceled promises, and async closure limits."
+description: "How Rattle polls futures via &pin mut, what pin fields and Pin aliases mean, how async blocks take clauses, what canceled promises, and async closure limits."
 ---
 
 import Quiz from '../../components/Quiz.astro';
@@ -9,7 +9,7 @@ A future is a piece of work that can stop partway and carry on later. Rattle has
 
 ## Polling a future by hand
 
-A future doesn't run on its own. Some code has to call its `poll` method, again and again. Each call answers `Poll::Pending`, meaning "not done yet", or `Poll::Ready(value)`, meaning "done, and here's the value". The smallest program in the repo that shows this is the dialect test `polls`. Its opening comment says that polling or awaiting any future leaves no goal, and that a late poll panics.
+A future doesn't run on its own. Some code has to call its `poll` method, again and again. Each call answers `Poll::Pending`, meaning "not done yet", or `Poll::Ready(value)`, meaning "done, and here's the value". The dialect test `polls` shows this in a few lines. Its opening comment says that polling or awaiting any future leaves no goal, and that a late poll panics.
 
 Start with the loop that drives a future:
 
@@ -29,7 +29,7 @@ From [tests/dialect/polls/src/main.rs](https://github.com/anthropics/rattle/blob
 - Every poll takes a **context**. The context carries a **waker**, which a future can use to say "poll me again". `Waker::noop()` gives one that does nothing.
 - The `loop` keeps polling. Once the answer is `Poll::Ready(output)`, it returns the output.
 
-A loop that simply asks again is fine here, because the test futures never wake anyone. The core README explains why: code that calls `Waker::wake_by_ref` can't be proved not to panic, since a `Waker` promises nothing about its task's methods. So the futures in these tests, like `Pause` in the `cancel` test, stay pending without a wake.
+A loop that simply asks again works here, because the test futures never wake anyone. The core README gives the reason: a `Waker` promises nothing about its task's methods, so code that calls `Waker::wake_by_ref` can't be proved not to panic.
 
 Here's a future written by hand:
 
@@ -56,7 +56,7 @@ From the same file, lines 18 to 33.
 
 - `Pauses(2)` answers `Pending` twice, counting down, and then `Ready(())`.
 - `poll` takes `&pin mut self`, a **pinned** mutable reference. The next section explains what that means.
-- `fn finish(pin self) {}` is a second method of Rattle's `Future`. The logic's futures README says that an `async fn`'s state machine is four ordinary functions, "which create, poll, finish and drop it". A hand-written future like this one gives `finish` an empty body. In plain Rattle you write that line yourself, as every `Future` impl in the test programs does. The Rust dialect would add it: its settings table turns an `impl Future` with no `finish` into one with `fn finish(pin self) {}`.
+- `fn finish(pin self) {}` is a second method of Rattle's `Future`, here with an empty body. The logic's futures README counts it among the four functions of an `async fn`'s state machine, "which create, poll, finish and drop it". Plain Rattle code writes this line itself, and the Rust dialect adds it when it's missing.
 
 Two `async fn`s use it:
 
@@ -108,9 +108,9 @@ ready
 
 The first three lines come from three futures: `double(21)`, `ready(7)`, and one that `poll_fn` builds from a closure that answers `Poll::Ready(0)`. Then the last loop polls `double(1)` until it's ready, prints `ready`, and polls it once more. The reference is clear about that: "Polling an `async fn`'s future after it was ready panics." So no second `ready` appears, and the test's `BUILD.bazel` expects the status `PANICKED`.
 
-Plain Rattle catches this in the proof. The futures README explains the setup: `poll` requires nothing, a future's `panics_only_if` covers only the polls that find it pending, and a caller that can't panic has to show that its own polls do. The `cancel` test's variant script adds a `#[never_panics]` function that polls a finished future again, and that build must fail, at the goal `poll-_again-allowed`.
+Plain Rattle catches this in the proof. The `cancel` test's variant script adds a `#[never_panics]` function that polls a finished future again, and that build must fail, at the goal `poll-_again-allowed`.
 
-One more thing to notice: this dialect file writes `future.poll(&mut context)`. The plain Rattle programs below spell out the pinned reference, as `F::poll(&pin mut future, &mut context)`.
+Notice too that this dialect file writes `future.poll(&mut context)`. The plain Rattle programs below spell out the pinned reference, as `F::poll(&pin mut future, &mut context)`.
 
 ## Pinning is part of the language
 
@@ -137,7 +137,7 @@ From [tests/programs/blocks/src/main.rt](https://github.com/anthropics/rattle/bl
 - `&pin mut future` pins the local variable `future` where it lies, and lends it to `poll`. From then on the reference's rule applies: "A variable that has been pinned can't move, unless its type is `Unpin`."
 - `F: Future + Drop` also asks that the future can be dropped. Types are linear by default, so without `Drop` the function would have to use the future up. See [Rattle Linear Types & Drop](/linear-types/).
 - `F-Future` is how a clause names the members of the bound `F: Future`. The contract reference's rule is that a clause calls the members of `T: Shape` `T-Shape`.
-- `reaches` is one of those members. The docs don't define it in prose, but every use in the tests has the same three arguments: the future as it was passed in, a state of it, and the answer of the last poll. So the `requires` says that, starting from the future as it is, the future is in a state with a pending answer. The loop's invariant, in the crate's `proofs/Invariants.antt`, reads the same way: the future in the loop is a state reached from the one passed in, still at a pending answer.
+- `reaches` is one of those members. The docs don't define it in prose, but every use in the tests has three arguments: the future as it was passed in, a state of it, and the last poll's answer. So the `requires` says that the future, as it is, is at a pending answer.
 - `(last : F) × ...` is AnTT's way of writing "there is some `last` of type `F` such that ...". The `ensures` says the result is the value in a `Poll.Ready` answer of some state that the future reaches.
 
 The other pinned forms, from the guide and the reference's rules:
@@ -196,7 +196,7 @@ main-closure-1-async-block = record {
 
 From [tests/programs/blocks/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/blocks/proofs/Lib.antt), lines 24 to 28.
 
-- `nothing-future-Hidden` stands for the type of `nothing()`'s future. The futures README lists `Hidden` as the type that the proof doesn't see, so this proof never looks inside that future.
+- `nothing-future-Hidden` names the hidden type of `nothing()`'s future, which the proof takes as an argument. The answers below never look inside it.
 - `overflow_add-result` is the goal that `half + half` doesn't overflow. Its answer, `known.requires`, is the block's own `requires`.
 - `returns` is the goal for the `ensures`. `refl` proves an equation whose two sides are the same, and `record { lower = ... }` wraps it to fit a lifted clause, a detail of the logic's levels.
 
@@ -258,7 +258,7 @@ The logic's futures README describes how that gets checked: "An `await` is a cal
 
 From [tests/programs/variants.sh](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/variants.sh), lines 492 and 493.
 
-`edit` puts `*next = copy;` in front of the second ticket. `fails` says the build must then fail, and that its first error must mention `await-second-canceled`, the goal for the `canceled` clause at the second `await`. Just above it in the script, writing the old value back (`*next = *next;`) still proves.
+`edit` puts `*next = copy;` in front of the second ticket, and `fails` says the build must then fail, with a first error that mentions `await-second-canceled`: the `canceled` goal at the second `await`.
 
 Here's the code that cancels on purpose. `run_for`, above it in the file, "Polls the future at most `polls` times, and then cancels it."
 
@@ -341,7 +341,7 @@ async fn relay(value: u8) -> u8 {
 
 From [tests/programs/migrating/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/migrating/src/main.rt), lines 31 to 39.
 
-The doc comment is the point. A **`Send`** type may move to another thread, and a **`Sync`** type may be shared between threads through `&`. The reference's rule for futures: "A future is `Send` or `Sync` if its arguments are, and all that it holds across an `await`." For borrows it adds that each value a future has lent by `&` across an `await` has to be `Sync` too, and if it isn't, you lend it by `&mut` first. A `Cell` isn't `Sync`, so `relay` lends it as `&mut cell`.
+The doc comment is the point. A **`Send`** type may move to another thread, and a **`Sync`** type may be shared between threads through `&`. The reference's rule: "A future is `Send` or `Sync` if its arguments are, and all that it holds across an `await`." It adds that each value a future has lent by `&` across an `await` has to be `Sync` too, and if it isn't, you lend it by `&mut` first. A `Cell` isn't `Sync`, so `relay` lends it as `&mut cell`.
 
 ```rust
 fn spawned() -> u8 {
@@ -366,7 +366,7 @@ From the same file, lines 48 to 62.
 - `poll_once`, defined just above, takes `future: &pin mut F`, polls once, and turns `Pending` into 0.
 - In `spawned`, the future moves into a new thread before its first poll. That thread polls it twice: the first poll is pending and gives 0, the second gives 40.
 - In `migrated`, the first poll happens here and is pending. Then `&pin mut future` pins it, and the pinned reference moves into a closure that `thread::join` runs, which finishes it with 2.
-- `|` is bitwise or: 0 | 40 is 40, 0 | 2 is 2, and 40 | 2 is 42, the exit status the test's `BUILD.bazel` expects.
+- `|` is bitwise or: `0 | 40` is 40, `0 | 2` is 2, and `40 | 2` is 42, the exit status the test's `BUILD.bazel` expects.
 
 ## Async closures and other limits
 
@@ -379,7 +379,7 @@ An `async` closure is a closure that returns an `async` block. Here's one from t
 
 From [tests/dialect/async_blocks/src/main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/async_blocks/src/main.rs), lines 85 and 86.
 
-That prints 11 + 12, and the last line of the test's expected output ends in `23`. (The `2` in front of it on that line is printed when a value from earlier in the program is dropped.)
+The sum is 11 + 12, and the last line of the test's expected output ends in `23`.
 
 Async closures are where the support stops short. The guide says they "can't have clauses or lend out their captures yet." The reference spells out what follows: one that changes a capture is `FnOnce`, so it can only be called once, and there's no `AsyncFn` trait.
 

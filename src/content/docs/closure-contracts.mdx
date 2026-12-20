@@ -1,0 +1,303 @@
+---
+title: Rattle Closure Contracts
+description: "How Rattle closures carry requires and ensures, why calling an F: Fn(u8) means proving its requires, what Unconditional does, and how contracts are inferred."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+A closure in Rattle has a contract, just like a named function: what it needs before you call it, and what it promises after. That small idea changes generic code a lot. A function that takes any `F: Fn(u8)` doesn't know which closure it will get, so every call it makes has to respect whatever that closure requires. The guide says it in one line: closures have contracts too, "so calling an `F: Fn(u8)` means proving its `requires`."
+
+## Writing clauses on a closure
+
+The reference has a short example:
+
+```rust
+let next = |n: u8| -> u8
+    requires { n < 9 }
+    ensures { result ≡ n + 1 }
+{ n + 1 };
+```
+
+From [docs/REFERENCE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md), lines 202 to 205.
+
+- The clauses come right after the result type, `-> u8`. The reference's rule: "A closure's clauses follow its result's type, and its body is then a block." So the body is `{ n + 1 }`, in braces.
+- `requires { n < 9 }`: whoever calls `next` has to show that the argument is below 9.
+- `ensures { result ≡ n + 1 }`: the result is one more than the argument. `≡` means "is equal to".
+
+A closure's clause can name its parameters and `result`, and of the variables around it, only what the closure captures. The contract reference says so: "A closure's clause sees only what the closure captures."
+
+Here's a closure with clauses in a real program, the `forks` test:
+
+```rust
+#[total]
+fn main() -> u8
+    ensures { result ≡ 3 }
+{
+    both(3, &|x: u32| -> u32 ensures { result ≡ x } { x }, 2) as u8
+}
+```
+
+From [tests/programs/forks/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/forks/src/main.rt), lines 63 to 68.
+
+The closure hands back its argument, and its `ensures` says so. `both`, below, forks threads two levels deep and calls the closure at the bottom. `main` promises 3, and the test's `BUILD.bazel` expects exit status 3.
+
+## Calling a closure you don't know
+
+You may have met `leaf` in [Rattle Generics & Sizes](/generics/). Look at it again, this time from the closure's side:
+
+```rust
+fn leaf<F: Fn(u32) -> u32>(x: u32, f: &F) -> u32
+    requires { F-Fn.pre f.now x }
+    ensures { F-Fn.post f.now x result }
+    total_if { F-Fn.call-total_if this-call f x }
+    panics_only_if { F-Fn.call-allows this-call f x panic }
+{
+    f(x)
+}
+```
+
+From the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/forks/src/main.rt), lines 9 to 16.
+
+- `F-Fn` is how a clause names the members of the bound `F: Fn(u32) -> u32`.
+- `F-Fn.pre f.now x` is the closure's **precondition** at `x`: whatever `requires` the real closure has. `f.now` is the closure that `f` points to.
+- `F-Fn.post f.now x result` is its **postcondition**: whatever its `ensures` promises.
+- `leaf` can't know what `pre` says, so it passes the duty up to its own caller. The contract reference states the rule: "Calling an `F: FnMut(A)` needs `F-FnMut.pre`."
+
+The derivation README adds a shortcut. A call's `requires` isn't even a goal when it asks only for the preconditions of closures that have none, or of closures that are `Unconditional`. More on that word below.
+
+`both` hands two closures to `thread::join`, and each states a full contract. Here's the first:
+
+```rust
+    let (a, _) = thread::join(
+        ||
+            requires { F-Fn.pre f.now x.now × 0 < depth.now }
+            ensures { F-Fn.post f.now x.now result }
+            total_if { 1 + depth.now < this-call.lock_limit × ((c : _) → F-Fn.call-total_if c f x.now) }
+            panics_only_if { (c : _) × F-Fn.call-allows c f x.now panic }
+        { both(x, f, depth - 1) },
+```
+
+From the same file, lines 27 to 33. The second closure, on lines 34 to 39, is the same.
+
+- This closure has no parameters, so its clauses come straight after `||`.
+- `×` means "and". The closure needs `f`'s precondition at `x`, and `0 < depth.now`, so that `depth - 1` can't go below zero.
+- The closure captures `x` and `depth` by reference, and its clauses read them with `.now`, the way a clause reads what a `&` points to.
+
+Why so much text? The derivation README explains. A closure's `total_if` isn't inferred, so a closure that has to end and calls a function whose `total_if` reads `this-call.lock_limit` has to write that clause too. The README adds: "It then needs its own `requires`." The `total_if` and `panics_only_if` clauses themselves are the subject of [Rattle Total & Never Panics](/total-and-panics/) and [Rattle Threads & Locks](/threads/).
+
+## Closures that can always be called
+
+Sometimes you don't want any of that. You want a function that calls its closure freely, with nothing to prove. The guide's answer: "Add an `F: Unconditional` bound to only accept closures that can always be called."
+
+```rust
+fn twice<F: Fn() -> u8 + Unconditional + Drop>(function: F) -> u8 {
+    function().wrapping_add(function())
+}
+```
+
+From [tests/runner/stack/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/src/lib.rt), lines 58 to 60.
+
+- `Unconditional` says the closure's precondition always holds, so `twice` calls `function` twice with no proof.
+- The cost moves to the caller. The contract reference: with `F: Unconditional`, "callers may pass only a closure with no `requires`, or a reference to one." The same file passes `|| *self` and `|| 1`, which need nothing. The `next` closure from the top of this lesson couldn't be passed, because it requires `n < 9`.
+- `Drop` is there because `function` is dropped when `twice` ends. Types are linear unless they implement `Drop`, as [Rattle Linear Types & Drop](/linear-types/) explains.
+- `wrapping_add` adds the two results without an overflow goal. See [Rattle Operators](/operators/).
+
+The trait lives in `core::marker`: the `allowing/listed` test spells its bound out as `core::marker::Unconditional`.
+
+## In the Rust dialect, every closure bound is `Unconditional`
+
+The Rust dialect fills this bound in for you. Its settings table maps `<F: Fn()>` and `dyn Fn()` to `+ Unconditional`, "so calling it leaves no goal". A function pointer parameter like `step: fn(u8)` gets `where fn(u8): Unconditional` in the same way. Here's the dialect's own `twice`:
+
+```rust
+fn twice<F: FnMut(u8) -> u8>(mut function: F) -> u8 {
+    let first = function(1);
+    function(first)
+}
+```
+
+From [tests/dialect/closure_bounds/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/closure_bounds/src/main.rt), lines 12 to 15.
+
+Like the plain Rattle `twice` above, it calls its closure twice, but its bound names neither `Unconditional` nor `Drop`. The file has `#![dialect(Rust)]` at the top, so `F: FnMut(u8) -> u8` already means an `Unconditional` closure, and by the same table's `implicit_drop` row, an `F: Drop` too. The file's opening comment: "Closures behind bounds, with no proof written."
+
+## A closure with no clauses still has a contract
+
+Most closures you write won't have clauses. They still get a contract, read off the body. The derivation README: "A closure with no clauses requires what its body needs of its captures and arguments, and ensures what its body does." Its example:
+
+```rust
+fn xor(left: [u8; 4], right: [u8; 4]) -> [u8; 4] {
+    from_fn(|i| left[i] ^ right[i]) // from_fn-requires-in_bounds-value-left and -right
+}
+```
+
+From [compiler/proving/derivation/README.md](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md), lines 146 to 148.
+
+- The closure indexes `left[i]` and `right[i]`. In plain Rattle each index needs a proof that it's in bounds.
+- The closure doesn't say that it needs `i` in bounds. Rattle reads that need off the body and makes it part of the closure's `requires`.
+- The comment names the goals this creates at the call to `from_fn`: one for `left`, and one for `right`.
+
+You can steer this. "Write `requires { ⊤ }` to keep every goal inside, or `ensures { ⊤ }` to infer nothing." `⊤` is the statement that always holds. With `requires { ⊤ }` the closure asks nothing of its caller, so its body has to prove its own goals.
+
+Less is inferred in some cases. The main ones, from the README's table:
+
+| The closure | What is inferred |
+|---|---|
+| Is passed as `Unconditional`, or has a `prove!`, a `total_if` or a `panics_only_if` | Only its `post`, the `ensures` side |
+| Is returned in an `impl Trait`, becomes a pointer or a `dyn`, or is in a constant or a static | Nothing |
+
+Two more points. The contract reference says the inferred clauses aren't part of what you trust, and that a clause you write is never changed. And panics aren't inferred: a closure keeps its crate's mark. The reference shows how to let one panic, by giving it its own clause, as in `|it| panics_only_if { ⊤ } { check(it) }`.
+
+## Closures handed to a library
+
+Real code passes closures to libraries, and the clauses are how the two sides agree. In the `queue` test, the `tree` crate scans a tree in parallel with a task queue. Here's the closure that starts the work:
+
+```rust
+    run(move |queue|
+        requires are_scans { specs.AreScans T-decode the-fn f (specs.jobs Queue-ghosts) }
+        requires computes { specs.Computes the-fn step f }
+        requires never_panic { specs.NeverPanic T-Clone.clone-allows T-Drop.drop-allows }
+        requires clones_equal { specs.IsEquality T-Clone.is_clone }
+        ensures { specs.Drains (specs.jobs Queue-ghosts) queue.now → tree.new ≡ specs.scan f top tree.old }
+    {
+        visit(queue, tree, top, step)
+    });
+```
+
+From [tests/programs/queue/tree/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/queue/tree/src/lib.rt), lines 51 to 59.
+
+- `run` comes from the `tasks` crate. It hands the closure a queue, and `visit` adds tasks to it with `queue.spawn`.
+- The closure has four named `requires`. Names such as `computes` let a proof point at one clause among several.
+- `computes` says the step function computes the ghost function `f`. Inside the closure, the step pointer's contract goes by `the-fn`, the name the contract reference gives the first function-pointer type in a header. `scan`'s own clauses call it `step-fn`.
+- `→` means "implies". The `ensures` reads: once the queue has drained its jobs, the tree is the scan of the old tree.
+
+The programs README says `queue` shows "A `&mut` inside a `dyn` closure behind a lock", and the program exits with 15. It also lists `queue` among the programs that aren't proved to make progress, "so a program that hangs meets their claims".
+
+## Function pointers have contracts too
+
+A plain function pointer carries a contract the same way. The `steps` test calls through one and is still proved to end:
+
+```rust
+fn once(step: fn(u8) -> u8, value: u8) -> u8
+    requires { specs.Halves step-fn step }
+    ensures { result ≡ value / 2 }
+    total_if { step-fn-is_total ≡ true }
+    panics_only_if { ⊥ }
+{
+    step(value)
+}
+
+#[total]
+fn twice(step: fn(u8) -> u8, value: u8) -> u8
+    requires halves { specs.Halves step-fn step }
+    requires ends { step-fn-is_total ≡ true }
+    ensures { result ≡ value / 2 / 2 }
+{
+    once(step, once(step, value))
+}
+```
+
+From [tests/programs/steps/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/steps/src/main.rt), lines 10 to 26.
+
+- `step: fn(u8) -> u8` is a function pointer, and `step-fn` is its contract.
+- `specs.Halves step-fn step` asks for a contract that takes any value, gives back half of it, and never panics. The crate's `specs/Lib.antt` defines `Halves` as a record with exactly those three fields: `takes_any`, `gives_half` and `never_panics`.
+- `step-fn-is_total ≡ true` is about ending. The contract reference: "A pointer's type says whether its code ends." `#[total]` doesn't assume it, "so the function says so in `requires` or `total_if`." That's why `twice` has `requires ends`.
+
+Who picks the contract? The caller. `main` calls `twice(halve, 12)`, and its `proofs/Invariants.antt` names the contract for that pointer:
+
+```text
+abbrev pub main {𝓁} : main-given {𝓁}
+main = record { the-fn = halving }
+```
+
+From [tests/programs/steps/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/steps/proofs/Invariants.antt), lines 12 and 13.
+
+And `halving` is defined in the specs:
+
+```text
+abbrev pub halving {𝓁} : Step {𝓁}
+halving = record {
+  pre = λ _ _. Unit;
+  post = λ _ value result. Lift {0, 𝓁} (result ≡ value / 2);
+  allows = λ _ _. panics_only_if (Lift {0, 𝓁} ⊥);
+}
+```
+
+From [tests/programs/steps/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/steps/specs/Lib.antt), lines 16 to 21.
+
+- A pointer's contract is a record of three parts: `pre`, what a call needs, `post`, what it gives, and `allows`, what it may do.
+- `pre = λ _ _. Unit` asks for nothing. `Unit` is a statement with one trivial proof, `tt`.
+- `post` says the result is half the value. `Lift {0, 𝓁}` moves the statement up to the logic's level, a detail you can skip for now.
+- `allows` says a call panics only if `⊥`, "false", holds. So it never panics.
+
+For that pick to hold up, `halve` has to deliver it. The test's variant script checks one way it can fail: with `#[never_panics]` in place of `#[total]` on `halve`, the build must fail, as "pointing to a function that needn't end". The test's `BUILD.bazel` expects exit status 3, which is 12 halved twice.
+
+Here's where calling through the pointer turns into goals, in the proof of `once`:
+
+```text
+pub once {𝓁} : (generics : once-Generics {𝓁}) → once-needs {𝓁} generics
+once _ = record {
+  step-requires = λ known. known.requires.takes_any _;
+  step-allowed = λ known. known.requires.never_panics _;
+  step-ends = λ _ is_total. is_total;
+  returns = λ known. known.requires.gives_half _ _ known.step.ensures.value;
+}
+```
+
+From [tests/programs/steps/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/steps/proofs/Lib.antt), lines 18 to 24.
+
+- `step-requires` is the goal for the call `step(value)`: the pointer's `pre` has to hold. The answer takes it from the `takes_any` field of the `Halves` that `once` requires.
+- `step-allowed` covers panics, from `never_panics`.
+- `step-ends` says the call ends, and its answer simply returns the fact `is_total` that it's handed.
+- `returns` proves the `ensures`, from `gives_half` and what the call itself ensured.
+
+That's the whole rule of this lesson in its plainest form: a call through `step` owes `step-requires`.
+
+## Rules worth knowing
+
+- `FnMut` and `FnOnce` aren't supertraits in Rattle's core. An impl makes each `Fn` an `FnMut`, and another makes each `FnMut` with `Drop` an `FnOnce`.
+- A function passed by name is a closure with that function's contract. Its `pre` and `post` are the function's `requires` and `ensures`. If the function has a `requires` and the bound is `Unconditional`, write a closure that calls it instead.
+- A `dyn FnMut(A) + Unconditional` works like the bound, "except that its `post` promises nothing."
+- The closure of a sort may have a `requires`, which has to hold of any of the slice's items.
+- An `FnMut` with a written `ensures` also promises that each capture it only reads, and that a clause names, is unchanged.
+- `async` closures take no clauses. See [Rattle Async & Pinning](/async-and-pinning/).
+
+:::caution[Closure clauses and trust]
+The programs README lists what a verdict trusts. AnTT checks each function's statement against the compiler's descriptions, "except for a closure's clauses." A returned closure's clauses are part of its function's contract, so the compiler code that states them is on the trusted list.
+:::
+
+## Recap
+
+- A closure can have `requires` and `ensures`. They follow its result type, and its body is then a block.
+- Calling an `F: Fn(u32) -> u32` needs `F-Fn.pre`, the real closure's precondition, and gives you `F-Fn.post`.
+- `F: Unconditional` lets a function call its closure with no proof, and only closures with no `requires` may be passed. The Rust dialect adds it to every closure bound.
+- A closure with no clauses gets a contract read off its body. Write `requires { ⊤ }` to keep its goals inside.
+- Function pointers have contracts too. A caller's `Invariants.antt` picks one, and a call through the pointer owes its `pre`.
+
+Next up: [Rattle Trait Laws & Named Impls](/trait-laws/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "Where do a closure's clauses go?",
+		options: ["After its result type, before a body in braces", "In a comment above the closure", "In the crate's proofs folder"],
+		answerIndex: 0,
+	},
+	{
+		question: "Which closures may be passed to a parameter F: Fn() + Unconditional?",
+		options: ["Any closure at all", "Only closures that capture nothing", "Only closures with no requires, or references to them"],
+		answerIndex: 2,
+	},
+	{
+		question: "In the steps test, what goal does the call step(value) create?",
+		options: ["step-ends only", "step-requires, for the pointer's precondition", "None, since pointers have no contracts"],
+		answerIndex: 1,
+	},
+]} />
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): "Other features", with closure contracts and `Unconditional`
+- [Contracts](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): the sections "Closures" and "Total function pointers"
+- [Derivations](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): "A closure's inferred contract", with the full table
+- [tests/programs/forks/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/forks/src/main.rt): closures with full contracts, handed to `thread::join`
+- [tests/programs/steps/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/steps/src/main.rt): a program proved to end while it calls through a function pointer

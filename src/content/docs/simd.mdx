@@ -118,11 +118,11 @@ The core README warns that "A proof can't learn from `SupportedLaneCount` that a
 
 ## Math functions on vectors
 
-A `Simd` of floats has `exp`, `exp2`, `ln`, `log2`, `log10`, `sin` and `cos`. The core README says each lane gets what one float does, "but for a NaN's bits". It also gives a feel for speed: with four or more lanes they usually beat a loop over the lanes in a release build, and in a dev build they may lose to it. The trait `simd::Elementary` adds more, such as `powf`, `cbrt`, `hypot` and `tan`. There are also `_faithful` versions of several of them. For `f32` in a release build, the core README says they take about half the time, and each lane is proved to get one of the two floats around the true value.
+A `Simd` of floats has `exp`, `exp2`, `ln`, `log2`, `log10`, `sin` and `cos`. The core README says each lane gets what one float does, "but for a NaN's bits". It also gives a feel for speed: with four or more lanes they usually beat a loop over the lanes in a release build, and in a dev build they may lose to it. The trait `simd::Elementary` adds more, such as `powf`, `cbrt`, `hypot` and `tan`. There are also `_faithful` versions of several of them. On ordinary arguments in a release build, the core README says they take about half the time for `f32`, and each lane is proved to get one of the two floats around the true value.
 
 ## A real example: eight rays at once
 
-The repo's ray tracer is the big user of vectors. Its README says the fast version uses 8-wide AVX2 instructions for "ray generation, traversal, intersection and shading", and shows this function, which "performs eight ray-sphere intersections at once":
+The repo's ray tracer has a fast version that leans on vectors. Its README says that version uses 8-wide AVX2 instructions for "ray generation, traversal, intersection and shading", and shows this function, which "performs eight ray-sphere intersections at once":
 
 ```rust
 pub fn meet(&self, rays: &Rays) -> Meeting
