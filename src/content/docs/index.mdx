@@ -19,7 +19,7 @@ hero:
 
 import Quiz from '../../components/Quiz.astro';
 
-This is a guide to Rattle for people who are new to it. Rattle itself is new: the first public release is dated December 17, 2026. The lessons are in the sidebar, in reading order. Start with [Rattle Intro](/intro/), try the [Rust dialect](/rust-dialect/) next, then move on to [contracts](/contracts/) and [proofs](/proofs/).
+This is a guide to Rattle for people who are new to it. Rattle itself is new: its first public release on GitHub came out on December 17, 2026. The lessons are in the sidebar, in reading order. Start with [Rattle Intro](/intro/). Later sections cover the [Rust dialect](/rust-dialect/), [contracts](/contracts/) and [proofs](/proofs/).
 
 Every code sample here is copied from the [Rattle repository](https://github.com/anthropics/rattle), not made up. If you know a little Rust, you'll be able to read all of it.
 
@@ -33,9 +33,9 @@ The difference is what the compiler checks. In most languages you write a functi
 
 The README lists three goals:
 
-- **Correctness.** Programs are verified from the source down to the bytes of the executable that runs on the processor.
+- **Correctness.** The aim is programs verified all the way down to the bytes of the executable that runs on the processor.
 - **Fast compilation.** The target is debug builds 10 times faster than Rust's, plus fast incremental builds.
-- **Fast binaries.** Rattle has its own verified optimizing backend, which the README describes as competitive with LLVM at `-O3`.
+- **Fast binaries.** Rattle has its own verified optimizing backend, the part of the compiler that turns your program into machine code. The README calls it "competitive with LLVM O3": LLVM is the backend that Rust and Clang use, and O3 is its highest level of optimization.
 
 Rattle was published by Anthropic under the Apache 2.0 license.
 
@@ -54,7 +54,7 @@ pub fn max(x: u8, y: u8) -> u8
 
 The body, `if x < y { y } else { x }`, is plain Rust. The two new parts sit around it:
 
-- `#[total]` is a promise that the function never panics and always finishes.
+- `#[total]` is a promise that the function never panics and always finishes. A panic is the program giving up when something goes wrong, like Rust's crash on a bad index. In Rattle a panic ends the whole process.
 - `ensures { ... }` is the contract. It says what is true when the function returns. `result` is the return value, and you can read `≡` as "equals". So this line says: the value that comes back equals `specs.larger x y`.
 
 What is `specs.larger`? A contract can't call ordinary Rattle functions, so each project keeps a small library of definitions just for contracts, in a folder named `specs/`. They're written in AnTT, the proof language that ships with Rattle. This is the definition of `larger`:
@@ -70,7 +70,7 @@ Line one gives the type: `larger` takes two natural numbers (`ℕ`) and returns 
 It looks like the same thing in two places, and for a three-line function it nearly is. The spec is the simple, obviously right description. The code is what actually runs. On real programs the code is long and tuned for speed while the spec stays short, and the proof is what ties the two together.
 :::
 
-The last piece is the proof itself, which lives in a `proofs/` folder. If a proof is missing or wrong, the build fails. The guide says the build then "prints each open goal along with what is known at that point in the code", so you can see exactly which claim is still unproven.
+The last piece is the proof itself, which lives in a `proofs/` folder. If a proof is missing or wrong, the build fails. The build then prints each open goal along with what is known at that point in the code, so you can see exactly which claim is still unproven.
 
 ## How a Rattle project is laid out
 
@@ -90,7 +90,9 @@ Yes, with some limits you should know before you start.
 
 Rattle only supports x86-64 Linux. The README asks for a processor with AVX2, 16 GiB of memory, about 10 GB of disk, network access, `gcc`, and [Bazelisk](https://github.com/bazelbuild/bazelisk) installed under the name `bazel`.
 
-With that in place, clone the repository, go into its `rattle` folder and run the first command from the README:
+With that in place, you build the compiler from source first. There's no ready-made download. The README gives four to six hours on 12 cores, and the build needs `rustup` and 32 GiB of memory. [Rattle Get Started](/get-started/) walks through it.
+
+Once the compiler is built, go into the repository's `rattle` folder and run the first command from the README:
 
 ```sh
 echo hello | bazel run //tests/programs/cat
@@ -98,20 +100,18 @@ echo hello | bazel run //tests/programs/cat
 
 This proves a small program that copies its input to its output, then runs it. The word `hello` goes in on the left and should come back out once the proofs have been checked.
 
-Building the compiler itself from source is a separate and much longer job. The README gives four to six hours on 12 cores with 32 GiB of memory.
-
 :::tip[Coming from Rust?]
-The guide suggests starting with the Rust dialect. Put `#![dialect(Rust)]` at the top of a file, or name the file `.rs`, and you can write ordinary Rust with no contracts. Be clear about what that buys you: Rattle then only shows the program is memory safe. In the guide's words, it "may still panic, run forever or print the wrong answer".
+The guide suggests starting with the Rust dialect. Put `#![dialect(Rust)]` at the top of a file, or name the file `.rs`, and you can write ordinary Rust with no contracts. Know what that buys you, though: Rattle then only shows the program is memory safe. In the guide's words, it "may still panic, run forever or print the wrong answer".
 :::
 
 ## What to know before you rely on it
 
-Rattle is honest about its limits, and you should be too:
+Rattle's own documents spell out its limits. Here they are:
 
 - The README labels it a **research preview**, "not maintained and not accepting contributions".
 - It has not been security audited. The README says not to use it to deploy or verify untrusted code.
 - The proofs don't cover everything. The first compiler stage, from source text to the compiler's internal form, is trusted and not proved. The proofs end at a model of x86 and Linux that is tested against the real thing, not proved to match it.
-- Some of Rust is missing. The guide lists `static mut`, `union` and procedural macros, and says the standard library is only partly there.
+- Some of Rust is missing, such as `static mut`, `union` and procedural macros, and the standard library is only partly there.
 
 None of that makes it less interesting to learn. It does mean this is a language to study and experiment with, not one to ship your company's product on this month.
 

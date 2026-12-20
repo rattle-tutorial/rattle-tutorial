@@ -5,7 +5,7 @@ description: "How Rattle turns each +, /, index and cast into a fact you prove i
 
 import Quiz from '../../components/Quiz.astro';
 
-You've written `a + b` thousands of times without a second thought. In Rattle, that `+` comes with a small piece of homework. Plain Rattle doesn't check for overflow or bad indices while your program runs. Instead, every operator that could go wrong asks for a proof that it won't, and the build fails until that proof exists. Think of a building inspector who signs off the plans before anyone moves in, instead of a guard who stops people at a broken door. This page shows what each operator asks for, using small functions from the repo, and covers what to do when you actually want wrapping or NaN.
+You've written `a + b` thousands of times without a second thought. In Rattle, that `+` comes with a small piece of homework. Plain Rattle doesn't check for overflow or bad indices while your program runs. Instead, every operator that could go wrong asks for a proof that it won't, and the build fails until that proof exists. It's the difference between a building inspector who signs off the plans before anyone moves in and a guard who stops people at a broken door. And when you really do want a number to wrap around, or a float to hold NaN, there's a way to say so.
 
 ## Two dialects, two answers
 
@@ -27,7 +27,7 @@ From [tests/dialect/panics/add.rt](https://github.com/anthropics/rattle/blob/mai
 
 A `u8` holds 0 to 255, so 255 + 1 doesn't fit. The first line puts the file in the Rust dialect, where, in its README's words, "integer overflow, division by zero, a shift that is out of range and a bad index all panic". The test's `BUILD.bazel` expects this program to end with the status `PANICKED`. The dialect does this by putting a check before each operation: its README describes `a + b` as "a check that aborts, and then the plain operation".
 
-Plain Rattle takes the other road. The guide: "Rattle doesn't check for overflows or out of bounds indices at run time. Instead, each of these operators creates a proof obligation." A proof obligation is what the build calls a **goal**: a fact the compiler needs before it accepts your code. Here's the list, from the guide's table:
+Plain Rattle takes the other road. In the guide's words, "Rattle doesn't check for overflows or out of bounds indices at run time. Instead, each of these operators creates a proof obligation." A proof obligation is what the build calls a **goal**: a fact the compiler needs before it accepts your code. Here's the list, from the guide's table:
 
 | You write | What has to be proved |
 |---|---|
@@ -81,7 +81,7 @@ From [tests/dialect/panics/divide.rt](https://github.com/anthropics/rattle/blob/
 
 An `i8` holds -128 to 127. -128 divided by -1 is 128, one too many, and this test also expects `PANICKED`. That's why the derivation README says "A signed division always has `overflow_div`", even when the divisor is known not to be zero.
 
-Some divisions need no proof at all. The README says "An unsigned division by a nonzero literal has no goal", nor does a literal shift by less than a fixed width, or a literal index below an array's literal length. So `number / 2` on a `u8` owes nothing.
+Some operations owe nothing at all. The derivation README lists three: an unsigned division by a nonzero literal, a shift by a literal that's less than the type's width, and an index that's a literal below an array's literal length. So `number / 2` on a `u8` owes nothing.
 
 ## Indexing: every `[ ]` is a question
 
@@ -151,7 +151,7 @@ From [tests/programs/cells/src/main.rt](https://github.com/anthropics/rattle/blo
 
 ## Casts have to fit
 
-The dialect's README says "A cast between integers truncates, and one from a float to an integer saturates", meaning a value too big lands on the largest the type can hold. The `grades` program has a float-to-integer cast of that kind, where it turns an average into a whole number:
+The dialect's README says "A cast between integers truncates, and one from a float to an integer saturates". Truncating keeps only the low bits that fit, as Rust's `as` does, so 300 as a `u8` becomes 44. Saturating means a value too big lands on the largest the type can hold. The `grades` program has a float-to-integer cast of that kind, where it turns an average into a whole number:
 
 ```rust
     fn grade(&self) -> Grade {
@@ -245,7 +245,7 @@ pub fn root(a: f64, b: f64, c: f64) -> Option<f64>
 
 From [tests/programs/quadratic/roots/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/roots/src/lib.rt), lines 8 to 22.
 
-- Every `*`, `-` and `/`, and the call to `sqrt`, leaves a "not NaN" goal. The reference: "Only the operators and `f64::sqrt` have that goal".
+- Every `*`, `-` and `/`, and the call to `sqrt`, leaves a "not NaN" goal. The reference is exact about this: "Only the operators and `f64::sqrt` have that goal".
 - The first `requires` says each number is moderate. In the crate's `specs/Lib.antt`, `IsModerate` means the number's size is at most `huge`, a float built from the exponent 500 (the programs README speaks of coefficients "up to 2^500"). The comment gives the reason: the bounds keep every product finite, because subtracting one infinity from another gives NaN.
 - The second `requires` says `a` isn't zero, which the final division needs.
 - `if discriminant < 0.0 { return None; }` is what lets the proof show that `sqrt` never gets a negative number. The programs README lists "The square root of a number that may be negative" as an edit that must not prove.
@@ -285,7 +285,7 @@ One small rule from the reference is easy to trip over: "A float literal with no
 
 ## How wide is a usize?
 
-Arithmetic and casts on `usize` depend on its width. Rattle only targets x86-64 Linux today, but a crate's goals can't simply assume 64 bits. The reference: "Without the line a crate still builds for it, but its goals have to hold for a 32-bit `usize` too." The line goes at the crate's root:
+Arithmetic and casts on `usize` depend on its width. Rattle only targets x86-64 Linux today, but a crate's goals can't simply assume 64 bits. A crate that doesn't say which targets it supports still builds for x86-64, but its goals have to hold for a 32-bit `usize` too. The line that says so goes at the crate's root:
 
 ```rust
 //! `rattle_format FILE..` formats each file in place.

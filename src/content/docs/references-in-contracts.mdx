@@ -5,7 +5,9 @@ description: "How Rattle contracts talk about borrowed values: .now for a shared
 
 import Quiz from '../../components/Quiz.astro';
 
-Rust code passes references everywhere, so a contract needs a way to talk about what's behind them. Think of lending a friend your notebook. If they only read it, that's a `&`, and there's one notebook to talk about: the one they're reading. If they may write in it, that's a `&mut`, and you care about two moments: the notebook you handed over, and the notebook you get back. Rattle names those with three short suffixes, `.now`, `.old` and `.new`. This page shows each one on real functions, starting with two-line examples.
+Rust code passes references everywhere, so a contract needs a way to talk about what's behind them. Lending a friend your notebook is a good picture. If they only read it, that's a `&`, and there's one notebook to talk about: the one they're reading. If they may write in it, that's a `&mut`, and you care about two moments: the notebook you handed over, and the notebook you get back.
+
+Rattle names those moments with three short suffixes, `.now`, `.old` and `.new`. They're small, but you'll see them in almost every contract that takes a reference.
 
 ## The short version
 
@@ -66,7 +68,7 @@ abbrev pub IsAt : {A : Type 0} → List A → (index : ℕ) → A → Type 0
 IsAt list index x = get_elem? list index ≡ some x
 ```
 
-Looking up `index` in `list` gives `some x`. That's all "is at" means. The `{A : Type 0}` in braces is the element type, which AnTT works out by itself, the way Rust infers a generic parameter.
+Looking up `index` in `list` gives `some x`. That's all "is at" means. The `{A : Type 0}` in braces is the element type, which AnTT works out by itself, the way Rust infers a generic parameter. `(index : ℕ)` just gives the second argument a name. And `some` is lowercase on purpose. The file imports it from `std.Option`, AnTT's own optional type, which is what `get_elem?` gives back. Rattle's `Option`, as a clause sees it, is a different type, written with a capital `Some`.
 
 `.now` works on your own types too. Here's a method from crate `a` of the `separate` program, [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt):
 
@@ -128,7 +130,7 @@ async fn take_ticket(next: &mut u8) -> u8
 }
 ```
 
-The `ensures` now says two things, joined by `×` ("and"): the function returns the old number, and the counter ends one higher. Like a ticket machine, you get the current number and the machine moves on. The `canceled` clause fits the body. The counter only changes after the `await`, so a call that's dropped while it waits takes no ticket.
+The `ensures` now says two things, joined by `×` ("and"): the function returns the old number, and the counter ends one higher. Like a ticket machine, you get the current number and the machine moves on. `Pause { is_over: false }.await` is a small future defined in the same file. All you need from it is that the call waits there once before it goes on. The `canceled` clause fits the body. The counter only changes after the `await`, so a call that's dropped while it waits takes no ticket.
 
 One more, which changes a value and then changes it back. From [tests/programs/text/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/text/src/main.rt):
 
@@ -150,7 +152,7 @@ A `requires` is about the moment of the call, before the body runs. There's no n
 Two more rules from the reference:
 
 - **A `&mut [T]` keeps its length.** For a mutable slice, the reference says the old and new values "are equally long." A function can change a slice's items, but not how many there are.
-- **`.new` is the value when the borrow ends,** whenever that is. The derivation README puts it as a principle: a lent place's value is whatever its reference ends with.
+- **`.new` is the value when the borrow ends,** whenever that is. Put simply, whatever the reference holds when it's given up is the value the lender sees afterwards. The derivation README lists this among its big ideas.
 
 ## Returning a mutable reference
 
@@ -181,14 +183,14 @@ pub fn last_mut(mut list: &mut List) -> &mut u8
 - `found` says the returned reference starts out holding the list's last item.
 - `updates` is the clever part. `result.new` is whatever the caller writes through that reference before letting it go. The clause says the list the lender gets back is the old list, with its last item set to that value.
 
-So the contract describes a write that hasn't happened yet. The README says these facts work "like observations of prophecies", and it notes the payoff: "a returned `&mut` needs only a plain `ensures`." The comments name the goals the function leaves, and goals are the subject of [Rattle Proofs](/proofs/).
+So the contract describes a write that hasn't happened yet. The proof treats `result.new` as a value it will only learn later, and that's enough. The payoff, in the derivation README's words: "a returned `&mut` needs only a plain `ensures`." The comments name the goals the function leaves, and goals are the subject of [Rattle Proofs](/proofs/).
 
 ## In loops and proofs
 
-The same names show up outside contracts, with small twists. The reference says a loop's invariant sees what a `&` variable points to as its `.now`, while a measure sees it directly. And in a `prove!` inside a body, for a `&mut` variable `n`, `n.old` means what it points to at that moment. Loop invariants have their own lesson, [Rattle Loop Invariants](/loops/).
+The same names show up outside contracts, with small twists. You'll meet two of these later. A loop invariant, a fact that stays true on every turn of a loop, sees what a `&` variable points to as its `.now`, as a clause does. And `prove!`, a way to state a fact inside a body, uses `n.old` for what a `&mut` variable `n` points to at that moment. [Rattle Loop Invariants](/loops/) and [Rattle Tactics & Holes](/tactics/) cover them.
 
 :::caution[Cells are opaque]
-`.now` gives you the value behind a `&`, but not what's inside a cell. The contract reference says "a clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, atomic or `Weak`, so any two are equal". So a contract can't promise anything about a cell's contents through `.now`. It does see a lock's level.
+`.now` gives you the value behind a `&`, but not what's inside a cell. The contract reference says "a clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, atomic or `Weak`, so any two are equal". So a contract can't promise anything about a cell's contents through `.now`. It does see a lock's level, a number that [Rattle Threads & Locks](/threads/) explains.
 :::
 
 ## Recap

@@ -145,12 +145,15 @@ More in [Rattle Contracts](/contracts/).
 | `f x y` | `f` applied to `x` and `y`, like `f(x, y)` |
 | `λ n. n` | a function, like the closure `\|n\| n` |
 | `xs ++ [ v ]` | the list `xs` with `v` added at the end |
+| `x ∷ rest` | a list whose first item is `x` |
+| `elim e [ p ↦ a \| q ↦ b ]` | a `match` on `e`, with `↦` in place of `=>` |
 | `result` | the return value, in an `ensures` |
 | `x.now` | what a `&` points to |
 | `x.old`, `x.new` | what a `&mut` points to at the call, and when the borrow ends |
 | `specs.name` | a definition exported by the crate's `specs/Lib.antt` |
 | `types.LIMIT` | the AnTT definition the compiler makes for your constant |
-| `this-call.lock_limit` | what a total call may wait for has to be below this |
+| `this-call` | the current call of the function, which clauses read facts about |
+| `this-call.lock_limit` | the bound that everything a total call waits for must stay below |
 | `«data»` | a parameter whose name AnTT reserves |
 
 `.old`, `.new` and `++` together, in the guide's example of a vector's `push`:
@@ -182,10 +185,16 @@ To wrap on purpose, use `wrapping_add` and the like. To allow NaN, use `std::num
 
 | Written | Meaning |
 |---|---|
+| `pub f {𝓁} : needs.f-needs {𝓁}` | The answer to all of `f`'s goals: a record with one field per goal. |
+| `λ known. ..` | Each field of that record. `known` holds the facts at that point in the code. |
+| `known.half.ensures.value` | What the call to `half` promised. `value` is the name of a first `ensures` clause that has no name of its own. |
+| `refl` | Proves an equation whose two sides compute to the same thing. |
+| `tt` | Proves `⊤`, the statement with nothing to prove. |
+| `omega` | A tactic for sums, differences and comparisons of natural numbers. |
+| `grind_qf` | A tactic that searches for a proof using equalities and arithmetic. |
 | `?` | A hole. The build prints what it needs there. |
 | `{! e !}` | A probe: a hole whose error also says whether `e` fits. |
 | `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic` | In `proofs/Lib.antt`: try the default tactic on every goal you haven't answered. |
-| `grind_qf` | A tactic that searches for a proof using equalities and arithmetic. |
 | `elim x [ .. ]` | Like `match`, with one arm for each case. |
 | `loop-x = λ now. ..` | A loop invariant in `proofs/Invariants.antt`, named after the loop's variable. |
 | `loop-index-measure = λ now. ..` | A measure, a number that decreases on each turn, so the loop ends. |
@@ -242,7 +251,7 @@ From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/RE
 | `bazel build //PACKAGE:NAME` | Builds and proves a crate. For a program, gives a verdict. |
 | `bazel run //PACKAGE:NAME.dev` | Rechecks only what changed. Gives no verdict. |
 | `bazel run //PACKAGE:NAME.dev -- --only PREFIX` | Narrows that check to some functions, picked by `PREFIX`. |
-| `NAME.tests.dev` | The same, for the crate's tests. |
+| `NAME.tests.dev` | A target to run the same way, as the `.dev` check for the crate's tests. |
 | `rattle build --unproved` | Builds with no proofs and no Bazel. No guarantees. |
 | `--incremental`, `--watch` | With `--unproved`: rebuild each time you press Enter, or whenever a file changes. |
 | `./bootstrap.sh` | Builds the compiler from source, in four to six hours. |

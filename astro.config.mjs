@@ -136,6 +136,10 @@ export default defineConfig({
 					],
 				},
 				{
+					label: 'Building Real Programs',
+					items: [{ label: 'Rattle and Databases', slug: 'databases' }],
+				},
+				{
 					label: 'Reference',
 					items: [
 						{ label: 'Rattle Limitations', slug: 'limitations' },

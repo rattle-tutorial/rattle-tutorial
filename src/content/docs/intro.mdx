@@ -5,9 +5,9 @@ description: "What Rattle is, its three goals, and the four words every later pa
 
 import Quiz from '../../components/Quiz.astro';
 
-Rattle is a programming language that looks like Rust, with one big addition: a function can say what it needs and what it promises, and the compiler won't accept the code until there's a proof that the promise holds. Think of the label on a phone charger. It says what the charger needs from the wall and what it gives your phone. In Rattle, a function can carry a label like that, and the build checks it for every possible input, not only the ones you happened to try.
+Rattle is a programming language that looks like Rust, with one big addition: a function can say what it needs and what it promises, and the compiler won't accept the code until there's a proof that the promise holds. Picture the label on a phone charger. It says what the charger needs from the wall and what it gives your phone. In Rattle, a function can carry a label like that, and the build checks it for every possible input, not only the ones you happened to try.
 
-This page shows what Rattle is, the four words you'll meet on almost every later page (contract, goal, proof and verdict), and where the project stands today, so you can decide how much of your time it deserves.
+Four words come up on almost every later page: contract, goal, proof and verdict. You'll meet each one here, on a small real function. At the end you'll see where the project stands today, so you can decide how much of your time it deserves.
 
 ## What Rattle is
 
@@ -31,11 +31,11 @@ It finds the greatest common divisor of two numbers, using Euclid's old trick:
 
 The program uses `gcd` to reduce fractions, so that 6/8 becomes 3/4. Nothing here is new to a Rust developer, and that's the point. The file's first line is `#![dialect(Rust)]`, which tells Rattle to read the file as ordinary Rust. That **Rust dialect** is the gentlest way in, and it gets its own lesson later.
 
-So what does Rattle add? A proof. The first programs' README says each one "gets a verdict with no contract and no proof by hand". That verdict says the program is safe: it has no undefined behavior, such as reading memory it doesn't own. It doesn't say that the fractions come out right. For that, you write contracts.
+So what does Rattle add? A proof. Every program in the repo's `first_programs` folder gets a **verdict**, the result of a proved build of a whole program (there's a section on verdicts below), with no contract and no proof written by hand. That verdict says the program is safe: it has no undefined behavior, such as reading memory it doesn't own. It doesn't say that the fractions come out right. For that, you write contracts.
 
-Most of Rust carries over. A value has one owner, who can lend it to many readers with `&` or to one writer with `&mut`. You get structs, enums, pattern matching, generics, traits, closures and `async`. The README's acknowledgments say Rattle's syntax, type system, MIR and standard library all follow Rust's.
+Most of Rust carries over. A value has one owner, who can lend it to many readers with `&` or to one writer with `&mut`. You get structs, enums, pattern matching, generics, traits, closures and `async`. Rattle's syntax, type system and standard library all follow Rust's.
 
-Contracts and proofs are written in **AnTT**, a proof assistant that ships with Rattle. A proof assistant is a program that checks a proof step by step, the way a compiler checks types. The guide compares AnTT to Agda and Lean. You don't need to know either of those to follow this tutorial.
+Contracts and proofs are written in **AnTT**, a proof assistant that ships with Rattle. A proof assistant is a program that checks a proof step by step, the way a compiler checks types. AnTT is similar to Agda or Lean, two other proof assistants, but you don't need to know either of them to follow this tutorial.
 
 The repository holds three projects side by side:
 
@@ -49,7 +49,7 @@ The repository holds three projects side by side:
 
 The README names three goals. Read them as aims: they describe what the project is built for.
 
-- **Correctness.** A program can be verified end to end, "all the way down to their executable's bytes running on the target processor". Memory safety comes by default. You can go further, up to full proofs that a large system does what it should. The README also says the language "clearly states its assumptions on its environment".
+- **Correctness.** A program can be verified end to end, "all the way down to their executable's bytes running on the target processor". Memory safety comes by default. You can go further, up to full proofs that a large system does what it should. Rattle also spells out what it assumes about the machine and the operating system it runs on.
 - **Fast compilation.** The aim is debug builds 10 times faster than Rust's, and less than 100 ms from an edit to a binary in incremental mode.
 - **Fast binaries.** Rattle is meant to be as expressive as Rust, and fit for low-level work: operating system kernels, drivers, language runtimes and distributed systems. Its own verified optimizing backend is, in the README's words, "competitive with LLVM O3".
 
@@ -70,7 +70,7 @@ From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/
 
 Line by line:
 
-- `#[total]` promises that `max` never panics and always finishes.
+- `#[total]` promises that `max` never panics and always finishes. A panic is the program giving up when something goes wrong, like Rust's crash on a bad index. In Rattle, a panic ends the whole process at once.
 - `pub fn max(x: u8, y: u8) -> u8` is an ordinary Rust signature.
 - `ensures { ... }` is the guarantee. It holds whenever the function returns.
 - Inside the braces, `result` is the return value and `≡` means "equals". AnTT calls functions without parentheses, so `specs.larger x y` is like `specs::larger(x, y)` in Rust. The whole clause reads: the return value equals the larger of `x` and `y`.
@@ -105,13 +105,13 @@ pub fn at(&self, index: usize) -> &T
 
 From [README.md](https://github.com/anthropics/rattle/blob/main/README.md), lines 29 to 35.
 
-Look at what's missing: there's no bounds check. The body reads straight from memory. That's allowed because of the `requires` line, which says the index is smaller than the vector's length. Every verified caller has to prove that, or its build fails. The guide puts it plainly: "Nothing checks it at run time." The proof replaces the check.
+Look at what's missing: there's no bounds check. The body reads straight from memory. That's allowed because of the `requires` line, which says the index is smaller than the vector's length. Every verified caller has to prove that, or its build fails. Nothing checks the index while the program runs. The proof replaces the check.
 
 A few names are new. `self.now` is the value that a `&` reference points to. `result.now` is the value behind the returned reference. `specs.IsAt` is a definition from that crate's `specs/` folder, saying which element sits at which index.
 
 ## Goals and proofs
 
-A **goal** is one fact the compiler needs proved. The compiler turns each function into goals, settles the routine ones from the borrow checker's work, and leaves the rest to a tactic (more on those below) or a proof you write. For ordinary safe code, the reasoning about memory is handled for you. The guide says `max` has exactly one: that its return value meets the `ensures`.
+A **goal** is one fact the compiler needs proved. The compiler turns each function into goals. It settles the routine ones itself, from what the borrow checker (the part that enforces the rules for `&` and `&mut`) already worked out. The rest go to a tactic (more on those below) or to a proof you write. For ordinary safe code, the reasoning about memory is handled for you. `max` has exactly one goal: that its return value meets the `ensures`.
 
 A **proof** is the AnTT text that settles the goals left over. It lives in the crate's `proofs/` folder. Here's the proof of `max`:
 
@@ -129,10 +129,10 @@ You don't need to read every symbol yet. The shape is what matters:
 - `elim known.if-x-y.branch [ ... ]` works like `match`: one arm for each way the `if` could go.
 - Each arm calls `grind_qf`, a **tactic**. A tactic is an automatic proof search that you call by name. This one tries equalities and arithmetic.
 
-If a goal is still open, the build fails. The guide says it then "prints each open goal along with what is known at that point in the code", so you can see what's missing. The [proofs lesson](/proofs/) takes this apart slowly.
+If a goal is still open, the build fails. It then prints each open goal along with what is known at that point in the code, so you can see what's missing. The [proofs lesson](/proofs/) takes this apart slowly.
 
 :::note[You read contracts, not proofs]
-To learn what a crate promises, the guide says you only need its contracts, its `specs/`, the definitions they import and its Bazel file, "since AnTT checks the proofs for you." Proofs can get long. A machine has already checked every step, so you can skip them.
+To learn what a crate promises, you only need its contracts, its `specs/`, the definitions they import and its Bazel file, since AnTT checks the proofs for you. Proofs can get long. A machine has already checked every step, so you can skip them.
 :::
 
 ## Verdicts: what a whole program gets
@@ -160,20 +160,26 @@ From [tests/programs/quadratic/src/main.rt](https://github.com/anthropics/rattle
 
 - `fn main() -> u8` returns the program's exit status as a number.
 - `ensures { result ≡ 3 }` promises that the status is always 3.
-- `root_or_nan(1.0, 0.0, 1.0)` tries to solve x² + 1 = 0, which has no real root, so the formula takes the square root of a negative number and gets a NaN ("not a number"). The contract of `exponent`, in the program's own `roots` crate, says a NaN always gives 2047, so this `if` never returns 0.
+- `root_or_nan(1.0, 0.0, 1.0)` tries to solve x² + 1 = 0. That has no real solution, so the result is a NaN, short for "not a number", the value a float holds when a calculation has no real answer. The program's own `roots` crate promises that `exponent` gives 2047 for any NaN, so this `if` never returns 0.
 - `root(1.0, -5.0, 6.0)` solves x² − 5x + 6 = 0, whose roots are 2 and 3. The formula in the `roots` crate picks 3, and `x as u8` turns it into the status.
 
-The verdict for this program says every run ends with status 3, never panics, finishes and makes no system calls. Compare that with the `gcd` program at the top of the page. Its `main` has no contract, so its verdict only says the program is safe. The first programs' README is blunt about it: such a program "may panic, run forever or print anything."
+The verdict for this program says every run ends with status 3, never panics, finishes and does no IO. Compare that with the `gcd` program at the top of the page. Its `main` has no contract, so its verdict only says the program is safe. In the words of the first programs' README, such a program "may panic, run forever or print anything."
 
-When a proved build passes, it usually prints nothing, apart from any axioms it relies on and notes on unusual options. The verified executable is named after the rule, with `.verdict` on the end.
+When a proved build passes, it usually prints nothing, apart from any axioms it relies on (facts it assumes without proof) and notes on unusual options. The verified executable gets the name of the program's build target, with `.verdict` on the end.
 
-One more term you'll see: **MIR**, the compiler's intermediate representation, a simpler form of your program that the compiler works on. Proofs are about the MIR. The backend's theorem carries them down to the executable, for programs without foreign code. The step from your source text to MIR, called the front end, is trusted rather than proved. The borrow checker isn't trusted, since AnTT checks what it produces.
+### Three more terms
+
+You'll see these words on later pages, so here they are in plain terms.
+
+- **MIR** is the compiler's intermediate representation: a simpler form of your program that the compiler works on. Proofs are about the MIR, not about your source text.
+- A **theorem** is a statement that has been proved. The backend, the part of the compiler that writes machine code, has a theorem of its own: the code it writes behaves like the MIR. That's what carries your proofs down to the executable, for programs that don't call foreign code such as C.
+- The **trusted base** is the set of parts that nobody proved, so you have to take them on trust. The front end, the step from your source text to MIR, is one of them. The borrow checker isn't, because AnTT checks its work.
 
 ## Who it's for
 
-Rattle suits you if you know some Rust and you're curious what it takes to prove code correct. You don't have to start with proofs. The guide calls the Rust dialect "the easiest way to get started", and the README says you then get memory safety proofs "often without manual proof effort".
+Rattle suits you if you know some Rust and you're curious what it takes to prove code correct. You don't have to start with proofs. The guide suggests starting with the Rust dialect: you write ordinary Rust and get memory safety proofs "often without manual proof effort", in the README's words.
 
-It also suits systems programmers who want strong guarantees from a small trusted base. The README says Rattle was built for "high-performance, general-purpose programs with strong correctness guarantees and a relatively small trusted codebase."
+It also suits systems programmers who want strong guarantees from a small trusted base. Rattle was built for fast, general-purpose programs with strong correctness guarantees, resting on a relatively small amount of trusted code.
 
 Be ready for some hard parts. Code that uses raw pointers needs a proof written by hand, which the guide calls "much more work". So does some safe code, for now. You'll also be learning AnTT as you go.
 
@@ -183,7 +189,7 @@ Rattle's own documents are frank about its limits:
 
 - It's a **research preview**, "Not maintained and not accepting contributions."
 - It hasn't been security audited. The README says it "should not be used for deployment or verification of untrusted or malicious code."
-- It only supports x86-64 Linux, without glibc.
+- It only supports x86-64 Linux, and its programs don't use glibc, the C library that most Linux programs are built on.
 - The language and standard library are incomplete. Most of the library is proved safe but doesn't have functional contracts yet.
 - AnTT and Rattle both have known holes, and the README asks you not to use either for production.
 - A verified program can still abort by running out of stack or heap.

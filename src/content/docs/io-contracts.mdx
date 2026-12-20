@@ -5,7 +5,9 @@ description: "How Rattle states what a program does with its system calls, from 
 
 import Quiz from '../../components/Quiz.astro';
 
-Most contracts are about values: what goes in and what comes out. A program that reads and writes also has to say what it does with the outside world. Rattle handles that with a log. Think of a flight recorder: every system call the program makes is written down, whole, and an IO contract is a rule about what that recording may contain. This page starts with a function that writes "hi", then reads the `cat` program one clause at a time. It's the densest lesson in this section, so take it slowly, and come back to it after the Proofs section if you like.
+Most contracts are about values: what goes in and what comes out. A program that reads and writes also has to say what it does with the outside world. Rattle handles that with a log, much like a flight recorder: every system call the program makes is written down, whole, and an IO contract is a rule about what that recording may contain.
+
+You'll start with a function that writes "hi", then read the `cat` program one clause at a time. It's the densest lesson in this section, so take it slowly, and come back to it after the Proofs section if you like.
 
 ## System calls and the log
 
@@ -18,6 +20,8 @@ A clause names the log in three ways:
 - `io.old` is the list of the caller's own system calls so far, at the moment of the call.
 - `io.new` is the same list once the function returns.
 - `io.log` is the log itself, the one an `always io` clause looks at. In `main`, it has every call.
+
+Why two names for "the calls so far"? `io.old` and `io.new` are the caller's own calls, before and after one call of the function. `io.log` is the log that `always io` checks after each call the function makes, and `main`'s `ensures io` reads it too, since in `main` it holds the whole run.
 
 ## A first IO contract
 
@@ -36,7 +40,7 @@ pub fn greet() -> Result<usize, Errno>
 The body is one call: write the bytes `hi` to descriptor 1, the program's standard output. Each clause speaks about a different moment.
 
 - **Before:** `requires io { io.old ≡ [] }`. The caller must show it has made no system calls yet. `[]` is the empty list.
-- **During:** `always io { specs.Own (λ calls. length calls ≤ 1) io.log }`. After each system call `greet` makes, the log meets the rule in the `λ`: it holds at most one call. `Own` comes from `std`'s specs, and `core`'s README calls it the usual form "for a function that opens no file".
+- **During:** `always io { specs.Own (λ calls. length calls ≤ 1) io.log }`. After each system call `greet` makes, the log meets the rule in the `λ`: it holds at most one call. `Own` comes from `std`'s specs. It takes two things, a rule about a list of calls and the log, and it's the usual way to write an `always io` "for a function that opens no file", as `core`'s README puts it.
 - **After:** `ensures io { length io.new ≡ 1 }`. When `greet` returns, exactly one call has been made.
 
 That's the whole idea. The rest of this page is the same three clauses on a real program, with richer rules inside them.
@@ -143,14 +147,14 @@ fn main() -> u8
 
 ## The words, one at a time
 
-Every word comes from `cat`'s own spec file, [tests/programs/cat/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/specs/Lib.antt). Each builds on the one before.
+Every word comes from `cat`'s own spec file, [tests/programs/cat/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/specs/Lib.antt). Most of them build on the ones before.
 
 ```text
 abbrev pub is_copying : Exchange → Bool
 is_copying call = is_transfer "read" 0 call || is_transfer "write" 1 call
 ```
 
-`is_copying` accepts a call if it's a transfer by `read` on descriptor 0 or by `write` on descriptor 1, the program's `INPUT` and `OUTPUT`. `is_transfer` comes from `std`'s specs. The `||` is the `Bool` "or", as in Rust, because this definition gives a `Bool`. Statements use `⊎` instead.
+`is_copying` accepts a call if it's a transfer by `read` on descriptor 0 or by `write` on descriptor 1, the program's `INPUT` and `OUTPUT`. `is_transfer` comes from `std`'s specs. The `||` is the `Bool` "or", as in Rust: AnTT's `std.Bool` has `&&` and `||` for values that compute to `true` or `false`, and this definition gives a `Bool`. Statements, the things a proof has to show, use `×` and `⊎` instead.
 
 ```text
 -- It has written all that it has read but `waiting`, and has done nothing else.
@@ -242,7 +246,7 @@ The README also lists what the claim leaves open.
 
 - `cat` isn't proved to make progress, so a program that hangs meets its claim.
 - `cat`'s input is what `read` returned. On a socket of records, the README warns, that may not be everything that was sent.
-- By its claim, `cat` may go on after a failed call. The README adds that it doesn't.
+- The claim would still allow `cat` to carry on after a failed call. The README notes that the real program doesn't, but the claim doesn't promise that.
 
 ## Checking the spec itself
 
@@ -264,10 +268,10 @@ cannot_stop_there : ¬ specs.IsDone [ empty_read ]
 cannot_stop_there (_, is_behind) = false≢true (is_behind.0).0
 ```
 
-Here's a whole `Exchange`: a request with a name, arguments and bytes sent, what it received, and a result. The comment explains the danger. A raw call can make a read like this, and it gives 0 before the input has ended. If `IsDone` accepted such a read, a program could stop early and still meet its claim. `is_no_transfer` shows that `is_transfer` doesn't count it. `cannot_stop_there` then proves, with `¬` for "not", that a log holding just this read isn't `IsDone`. The proof takes the `Behind` half of `IsDone`, and inside it the claim that every call is a copying call. For this log that claim says `false ≡ true`, which `false≢true` rules out. A check like this is worth having on any spec that others will trust.
+Here's a whole `Exchange`: a request with a name, arguments and bytes sent, what it received, and a result. The comment explains the danger. A raw call can make a read like this, and it gives 0 before the input has ended. If `IsDone` accepted such a read, a program could stop early and still meet its claim. `is_no_transfer` shows that `is_transfer` doesn't count it. Its proof is `refl`, AnTT's proof that a thing equals itself: AnTT works out the left side, gets `false`, and both sides match. [Rattle Proofs](/proofs/) meets `refl` again. `cannot_stop_there` then proves, with `¬` for "not", that a log holding just this read isn't `IsDone`. The proof takes the `Behind` half of `IsDone`, and inside it the claim that every call is a copying call. For this log that claim says `false ≡ true`, which `false≢true` rules out. A check like this is worth having on any spec that others will trust.
 
 :::note[Own and Kept]
-The programs README says `main`'s `always io` "should use `Own`, or `Kept` with a claim about every session", and that those two "don't belong in an `ensures io`." `cat` follows that rule. The `cp` program, which claims something about two files, uses `Kept`.
+The programs README says `main`'s `always io` "should use `Own`, or `Kept` with a claim about every session", and that those two "don't belong in an `ensures io`." `Kept` is the other usual form in `std`'s specs, and `core`'s README adds that outside `main` it says nothing once someone else has broken it. `cat` follows the rule with `Own`. The `cp` program, which claims something about two files, uses `Kept`.
 :::
 
 :::tip[Testing a function with io clauses]

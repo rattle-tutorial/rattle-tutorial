@@ -7,23 +7,18 @@ import Quiz from '../../components/Quiz.astro';
 
 Getting Rattle running is closer to building a compiler than to installing an app. There's no installer and no download of a ready-made binary. You need one kind of machine, a few tools, and an afternoon of waiting while the compiler builds itself from source.
 
-This page lists what you need, explains what the build is doing while you wait, and walks through the first two commands to run once it's done. All the times come from the README, so you can plan around them.
+Below you'll find what you need, what the build is doing while you wait, and the first two commands to run once it's done. All the times come from the README, so you can plan around them.
 
 ## What you need
 
-Rattle runs on one platform only: x86-64 Linux. There's no Windows or macOS version. The README lists these requirements:
+Rattle runs on one platform only: x86-64 Linux. There's no Windows or macOS version. You build the compiler yourself before you can run anything, so you need the whole list:
 
-| Need | Where the README asks for it |
-|---|---|
-| x86-64 Linux, on a processor with AVX2 | Getting started |
-| 16 GiB of memory | Getting started |
-| About 10 GB of disk | Getting started |
-| Network access | Getting started, and building from source |
-| `gcc` | Getting started |
-| Bazelisk, installed as `bazel` | Getting started |
-| `rustup` and 32 GiB of memory | Building the compiler from source |
-| Bash 4.4 or later, GNU coreutils 8.31 or later | Building the compiler from source |
-| The x86 model, in `../x86-model` | Building the compiler from source |
+- x86-64 Linux, on a processor with AVX2
+- 16 GiB of memory, or 32 GiB while you build the compiler
+- about 10 GB of disk, and network access
+- `gcc`
+- Bazelisk, installed as `bazel`
+- for building the compiler: `rustup`, Bash 4.4 or later, GNU coreutils 8.31 or later, and the x86 model in `../x86-model`
 
 A few of these need a word of explanation.
 
@@ -50,25 +45,25 @@ From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/RE
 
 The first line steps into the `antt/` folder and adds a Rust target that builds against musl, a small C library. The parentheses run it in a subshell, so you end up back in `rattle/` afterwards. The second line starts the bootstrap itself.
 
-The bootstrap's own README lists its stages. Each one builds the next:
+The bootstrap runs in stages, and each one builds the next. Two words first. "O3" is the optimized release build, which is slow to make. The "prover" is the part of the compiler that proves programs.
 
 | Stage | Built by | Result |
 |---|---|---|
 | 0 | Cargo | AnTT |
 | 1 | AnTT | A slow compiler without the prover |
 | 2 | Stage 1 | The full compiler |
-| 3 | Stage 2 | A dev build, which is fast enough to run O3 |
+| 3 | Stage 2 | A dev build of the compiler, fast enough to do the O3 builds that follow |
 | 4 | Stage 3 | An O3 build |
 | 5 | Stage 4 | Another O3 build, which must match stage 4 byte for byte |
 
-"O3" is the optimized release build. Stage 5 is a self-check: the O3 compiler rebuilds itself, and the result has to match the previous O3 build byte for byte. The finished compiler lands in `build/rattle`. Plan for **four to six hours on 12 cores with 32 GiB of memory**.
+Stage 5 is a self-check: the O3 compiler rebuilds itself, and the result has to match the previous O3 build byte for byte. The finished compiler lands in `build/rattle`. Plan for **four to six hours on 12 cores with 32 GiB of memory**.
 
-Two things the README warns about, so they don't worry you. "A healthy run can be silent for an hour." It also "prints a harmless note that some functions aren't compiled." Neither means the build is stuck or broken.
+Two things can look like trouble but aren't. A healthy run can be silent for an hour. It also prints a harmless note that some functions aren't compiled. Neither means the build is stuck or broken.
 
-If you later edit the compiler or the logic, you don't need to start from zero. `./bootstrap.sh build/rattle` rebuilds from your existing compiler, which the README says takes about 45 minutes.
+If you later edit the compiler or the logic, you don't need to start from zero. `./bootstrap.sh build/rattle` rebuilds from your existing compiler in about 45 minutes.
 
 :::note[The compiler binary itself isn't verified]
-The backend's source code is verified, but the `rattle` executable you run isn't. The README explains why: it statically links AnTT, and it's built without checking proofs. That's part of what the threat model calls the trusted base. To avoid trusting the binary to check its own backend, the backend's proofs can also be rechecked with AnTT alone.
+The backend, the part of the compiler that writes machine code, is verified at the source level. The `rattle` executable you run isn't, because it has AnTT built into it and it's built without checking proofs. So it's part of the trusted base: the pieces nobody proved, which you take on trust. To avoid trusting the binary to check its own backend, the backend's proofs can also be rechecked with AnTT alone.
 :::
 
 ## Your first two commands
@@ -82,7 +77,7 @@ bazel test //tests/runner/stack:stack_test    # run a crate's #[test] functions
 
 From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md), lines 34 and 35.
 
-The `//tests/programs/cat` part is a **Bazel label**, the name of something Bazel can build. `//` means the root of the module, here the `rattle/` folder. What follows is the path to a folder with a `BUILD.bazel` file in it. After a colon comes the name of one target in that file, as in `:stack_test`. With no colon, Bazel takes the target named after the folder, here `cat`.
+The `//tests/programs/cat` part is a **Bazel label**, the name of something Bazel can build. `//` means the top of the workspace, here the `rattle/` folder. What follows is the path to a folder with a `BUILD.bazel` file in it. After a colon comes the name of one target in that file, as in `:stack_test`. With no colon, Bazel takes the target named after the folder, here `cat`.
 
 **The first command** builds the `cat` program, proves it, and runs it. `bazel run` does the build first and only runs the program if the build succeeds. The program's own doc comment says it "Copies its input to its output." So the word `hello` that `echo` pipes in is what it should copy out. Unlike `hello`, which you'll meet on the next page, `cat` has contracts about the system calls it makes.
 
@@ -134,7 +129,7 @@ fn starts_empty() {
 
 From [tests/runner/stack/src/tests.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/src/tests.rt), lines 6 to 10.
 
-It makes a new, empty stack of bytes and checks that it says it's empty. The test runner's README says a test "passes if it returns", and that each one "runs in a process of its own, so an abort or a timeout fails only that test."
+It makes a new, empty stack of bytes and checks that it says it's empty. A test passes if it returns. Each one runs in a process of its own, so an abort or a timeout fails only that test.
 
 The crate has four tests in all. The test runner's own check compares the crate's report with a file named `report.txt`, which holds the report it expects:
 
@@ -154,9 +149,9 @@ Each line names a test by its module path. `stack::joins_threads` sits in `src/l
 
 ## What success looks like
 
-Don't expect a stream of messages about proofs. The reference says "A proved build that passes usually prints nothing." The exceptions are any axioms the program relies on and notes about unusual options.
+Don't expect a stream of messages about proofs. A proved build that passes usually prints nothing. The exceptions are any axioms the program relies on (facts it assumes without proof) and notes about unusual options.
 
-When a proof is missing or wrong, the build fails. The guide says it then "prints each open goal along with what is known at that point in the code."
+When a proof is missing or wrong, the build fails. It then prints each open goal, the facts still waiting for a proof, along with what is known at that point in the code.
 
 :::tip[Trust the exit status]
 The reference warns that the last good executable can stay on disk after a build that fails. So a file being there proves nothing. Go by Bazel's exit status: 0 means the build, and its proofs, passed.

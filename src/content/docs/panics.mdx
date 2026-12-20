@@ -5,7 +5,7 @@ description: "What a panic does in Rattle: no unwinding, no destructors, death b
 
 import Quiz from '../../components/Quiz.astro';
 
-A panic in Rattle is short and final. There's no unwinding and nothing to catch: the process stops. If Rust's panic is an orderly evacuation, where everyone files out and the lights are switched off on the way, Rattle's is pulling the plug. That makes a panic easy to reason about, and it's also why the marks that rule panics out, `#[total]` and `#[never_panics]`, are worth the effort. This page shows what a panic looks like from outside the program, what gets printed, and how to prove that a panic can't happen.
+A panic in Rattle is short and final. There's no unwinding and nothing to catch: the process stops. If Rust's panic is an orderly evacuation, where everyone files out and the lights are switched off on the way, Rattle's is pulling the plug. That makes a panic easy to reason about, and it's also why the marks that rule panics out, `#[total]` and `#[never_panics]`, are worth the effort. From outside, a panic is a short message and an odd exit status, and both are worth knowing how to read.
 
 ## The smallest panic
 
@@ -33,12 +33,14 @@ From the guide: "There is no unwinding, so a panic kills the process with `SIGIL
 
 Unwinding is what Rust does on a panic by default: it walks back up the call stack, running destructors on the way, and `catch_unwind` can stop it. Rattle has none of that. `SIGILL` is the Linux signal for an illegal instruction, and it ends the process on the spot.
 
+You'll see that signal as an exit status. This part is ordinary Linux behavior, not something Rattle adds: when a signal kills a process, the shell reports an exit status of 128 plus the signal's number. `SIGILL` is signal 4, so the status you see after a Rattle panic is 132.
+
 A few things follow from that, all from the std README:
 
 - "A panic aborts, so `catch_unwind` never gives an `Err`, and every type is `UnwindSafe`." There's no way to recover inside the process.
 - `lock` and `join` return no `Result`, "since a panic aborts". So you don't write `.unwrap()` after them.
 - Printed text can be lost. An abort such as a bad index's "loses an unfinished line", so a line you printed without its newline may never appear.
-- A panic hook runs only for some panics: the macros that print, `expect` and a `Result`'s `unwrap` in an unconfined crate, and `panic_any`. The README says it doesn't run "for a bad index, an `Option`'s `unwrap` or an overflow".
+- A panic hook, a function you register to run when a panic happens, runs only for some panics: `panic!` and `assert!` where they print, `expect` and a `Result`'s `unwrap` in an unconfined crate, and `panic_any`. The README says it doesn't run "for a bad index, an `Option`'s `unwrap` or an overflow".
 
 ## Watching one happen
 
@@ -76,7 +78,7 @@ Line by line: the `for` loop takes each build in turn. `2>&1 > /dev/null` keeps 
 
 ## What gets printed
 
-Whether a panic prints anything depends on where it comes from and on the crate. A crate is **unconfined** when its root is a `.rs` file, or has `#![dialect(Rust)]` and a `main` with no clause. The reference adds that putting `#[unconfined]` on `main` "doesn't make a crate one."
+Whether a panic prints anything depends on where it comes from and on the crate. [Rattle Contracts](/contracts/) called a function unconfined when it may do any IO. A whole crate is **unconfined** when its root is a `.rs` file, or has `#![dialect(Rust)]` and a `main` with no clause. Then its functions with no IO clause are unconfined too. Note that putting `#[unconfined]` on `main` alone "doesn't make a crate one", as the reference puts it.
 
 | What happened | What you see on standard error | How it ends |
 |---|---|---|
@@ -137,7 +139,7 @@ The output stops there. "Wide transposed" never prints, and the program's `BUILD
 
 ## Proving that a panic can't happen
 
-First, a point about contracts that the `reports` test makes clear. In the guide's table, `ensures { Q }` means "`Q` holds if the function returns", and a function with no contract at all "may panic or never return". The programs README says the same of `main`: its `ensures` "holds if it returns or exits. With no mark, it may still panic or run forever." So an `ensures` alone never rules a panic out. That job belongs to the marks.
+First, a point about contracts that the `reports` test makes clear. An `ensures` only says what holds if the function returns, and a function with no contract at all may panic or never return. The same goes for `main`: its `ensures` holds if it returns or exits, and with no mark it may still panic or run forever. So an `ensures` alone never rules a panic out. That job belongs to the marks.
 
 The same panicking code can be linked into a program and proved unreachable:
 
@@ -168,9 +170,9 @@ You have several ways to say how much panicking a function may do. The reference
 
 ## Stack overflow
 
-"A stack overflow prints nothing, and dies by `SIGTRAP`," says the reference. No contract can rule it out. The guide: "A contract never rules out running out of stack." The threat model adds that "the backend's theorem allows a stack overflow at any call."
+A stack overflow is different. It prints nothing, and the process dies by `SIGTRAP`, the "trace trap" signal, instead of `SIGILL`. No contract can rule it out. The guide says it plainly: "A contract never rules out running out of stack." The backend, the part of the compiler that turns your proved program into machine code, comes with its own proof, and even that allows a stack overflow at any call.
 
-How deep is too deep? It depends on the build. The threat model details say: "At O3, some short programs overflow at a recursion depth of about 100, where a dev build goes far deeper, and one local array of 5 MB can overflow."
+How deep is too deep? It depends on the build. The threat model details give a sense of scale: "At O3, some short programs overflow at a recursion depth of about 100, where a dev build goes far deeper, and one local array of 5 MB can overflow."
 
 :::caution[Total doesn't cover the stack]
 A program that overflows its stack right away still meets its contract, even a `#[total]` one. The threat model puts it plainly: "you still need to run it to know that it makes progress."

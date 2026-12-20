@@ -100,7 +100,7 @@ fn dollars(cents: u64) -> String {
 
 `dollars` turns 12050 into `"120.50"`. `cents / 100` is the dollars and `cents % 100` is what's left over. `{:02}` pads the cents to two digits, so 5 cents prints as `05`, which is how the third output line gets `0.05`.
 
-In plain Rattle, `/` and `%` each create a **proof obligation**: something you must prove before the build passes, here that the divisor isn't zero. In the dialect they become checks that run with the program, and a zero divisor would panic. With a divisor of 100 that never happens, but nobody had to prove it.
+In plain Rattle, `/` and `%` each create a **goal** (the guide also calls it a proof obligation): something you must prove before the build passes, here that the divisor isn't zero. In the dialect they become checks that run with the program, and a zero divisor would panic. With a divisor of 100 that never happens, but nobody had to prove it.
 
 ## Opening an account
 
@@ -249,7 +249,7 @@ build/rattle build --unproved --crate-name bank --output build/bank \
 build/bank
 ```
 
-The first command builds the standard library's crates. The second compiles `bank` with `--unproved`, and the last one runs it. It's the quickest way to try an edit. Be clear on what you give up: the README says "Rattle makes no guarantees for these builds, and even safe code can corrupt memory."
+The first command builds the standard library's crates. The second compiles `bank` with `--unproved`, and the last one runs it. It's the quickest way to try an edit. Know what you give up, though: the README says "Rattle makes no guarantees for these builds, and even safe code can corrupt memory."
 :::
 
 ## Recap
@@ -272,7 +272,7 @@ Next up: [Example: Word Frequency](/example-word-frequency/).
 			answerIndex: 0,
 		},
 		{
-			question: "In the dialect, what happens to cents / 100 instead of a proof obligation?",
+			question: "In the dialect, what happens to cents / 100 instead of a goal?",
 			options: ["It is rewritten as a float division", "It becomes a check that would panic on a zero divisor", "It is skipped entirely"],
 			answerIndex: 1,
 		},

@@ -5,7 +5,7 @@ description: "How to turn on Rattle's Rust dialect, what a build proves about co
 
 import Quiz from '../../components/Quiz.astro';
 
-Plain Rattle asks you to prove that every `+` can't overflow, every index is in bounds and every cast fits. That's a lot to take on while you're still learning the syntax. The Rust dialect is a switch that lets you write ordinary Rust instead. It works the way a Rust edition does: the same compiler, with a few rules changed for the modules that ask for it. You give up proofs about your answers, but the build still proves one thing for you: the program is memory safe.
+Plain Rattle asks you to prove that every `+` can't overflow, every index is in bounds and every cast fits. That's a lot to take on while you're still learning the syntax. The Rust dialect is a switch that lets you write ordinary Rust instead. It works the way a Rust edition does (an edition is a set of language rules a crate opts into, such as Rust 2024): the same compiler, with a few rules changed for the modules that ask for it. You give up proofs about your answers, but the build still proves one thing for you: the program is memory safe.
 
 ## The smallest dialect program
 
@@ -85,7 +85,7 @@ The same `panics` folder holds 19 small programs like this one, for division, in
 | `a[i]` | Panics on a bad index | You prove `i` is in bounds |
 | `&s[i..j]` | Runs as `s.get(i..j).unwrap()` | You prove the range fits |
 
-The dialect's README sums it up: in a function, no operator, cast or index leaves a goal, apart from one narrow case with an index like `rows[i][j]`. That's why ordinary Rust can pass the build with no proofs written by hand.
+So in a function, no operator, cast or index leaves a goal. There's one rare exception with a double index like `rows[i][j]`, which the dialect's README describes; you're unlikely to meet it early on. That's why ordinary Rust can pass the build with no proofs written by hand.
 
 ## Casts and floats
 
@@ -197,9 +197,9 @@ Output:
 A `.rs` file has a few rules of its own:
 
 - **It covers that file alone.** A `.rt` file below it is plain Rattle, as `native.rt` shows.
-- **It can't hold a contract, ghost code or `#![dialect(..)]`.** Marks such as `#[total]` count as contracts. To add one, rename the file to `.rt` and give it the attribute.
+- **It can't hold a contract, ghost code or `#![dialect(..)]`.** Ghost code exists only for proofs and never runs. Marks such as `#[total]` count as contracts. To add one, rename the file to `.rt` and give it the attribute.
 - **As a crate root, it makes the crate unconfined,** which is why `main.rs` can call `println!`.
-- **`ghost`, `requires`, `ensures` and `gen` are ordinary names there.**
+- **`ghost`, `requires`, `ensures` and `gen` are ordinary names there.** A `.rt` file can't use them as names.
 
 ## What the build proves
 
@@ -220,9 +220,9 @@ It keeps the letters of a word and lowercases them, so `"Roof,"` becomes `"roof"
 
 A **verdict** is what a proved build hands you: the verified executable, together with what was proved about it. For dialect code with no contracts, the verdict says the program has no undefined behavior, for any input and any thread schedule. Undefined behavior is the kind of bug where a program reads memory that was already released or writes past the end of a buffer.
 
-What the verdict leaves out matters just as much. The guide's wording is exact: "This only shows that the program is safe, so it may still panic, run forever or print the wrong answer." The `varint` test says the same in its first comment: a bad input can make it panic, and it's proved safe all the same.
+What the verdict leaves out matters just as much. In the guide's words: "This only shows that the program is safe, so it may still panic, run forever or print the wrong answer." The [`varint`](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/varint/src/main.rt) test says the same in its first comment: a bad input can make it panic, and it's proved safe all the same.
 
-There's one more thing you trust. The step that rewrites dialect code into plain Rattle is part of the compiler's front end. The README says that step is proved safe but has no spec, and only tests check what it does. The threat model adds that the front end silently miscompiles some programs, for example by picking a different method than you'd expect.
+There's one more thing you trust. The step that rewrites dialect code into plain Rattle is part of the compiler's front end. The dialect's README says that step is proved safe but has no spec, and only tests check what it does. The threat model adds that the front end silently miscompiles some programs, for example by picking a different method than you'd expect.
 
 :::caution[Safe isn't the same as correct]
 A dialect verdict rules out memory bugs. It says nothing about whether your totals add up, your loop ends or your program panics halfway through. Those need contracts, and a contract can only be written in a `.rt` file.
@@ -254,7 +254,7 @@ pub fn run<D: Discard>(shelf: &Shelf, bin: D) -> u8 {
 }
 ```
 
-`*shelf.0` reads the number inside the shelf's box, and `as u8` truncates it. The `if` tests exactly what `half` needs, so the proof would be easy. But someone still has to write it, and this crate doesn't: its `BUILD.bazel` sets `proved = False`, with the comment "It owes goals, and has no proofs."
+`Shelf`, defined a few lines up in the same file, is a struct that holds a `Box<u32>`. `*shelf.0` reads the number inside that box, and `as u8` truncates it. `bin` and its `discard` method are there for another check in the same test, so you can ignore them here. The `if` tests exactly what `half` needs, so the proof would be easy. But someone still has to write it, and this crate doesn't: its `BUILD.bazel` sets `proved = False`, with the comment "It owes goals, and has no proofs."
 
 Even in the dialect, three things leave goals:
 

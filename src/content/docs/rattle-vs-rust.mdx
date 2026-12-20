@@ -7,7 +7,7 @@ import Quiz from '../../components/Quiz.astro';
 
 If you know Rust, most Rattle code will read the same to you, and that's on purpose. The real difference is in when a mistake gets caught. Rust catches a bad index while the program runs, a bit like a smoke alarm that goes off once something is already burning. Plain Rattle asks you to show, before the program ever runs, that the bad index can't happen at all.
 
-This page lists what carries over, then each place where Rattle behaves differently, with a small real example for each one. Everything here comes from the guide, the reference and the dialect README. If you're coming from another language, [Rattle for Python](/rattle-for-python/), [Rattle for Java](/rattle-for-java/) and [Rattle for C#](/rattle-for-csharp/) start from there instead.
+First comes what carries over. After that, each place where Rattle behaves differently gets its own section, with a small real example from the repo. If you're coming from another language, [Rattle for Python](/rattle-for-python/), [Rattle for Java](/rattle-for-java/) and [Rattle for C#](/rattle-for-csharp/) start from there instead.
 
 ## What stays the same
 
@@ -25,7 +25,7 @@ From [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattl
 - `cents / 100` is the whole dollars, and `cents % 100` is what's left over.
 - `{:02}` pads the cents to two digits, so 12050 cents comes out as `120.50`.
 
-Ownership, borrowing and the standard library work the way you expect. Each value has a single owner, who can lend it to many readers with `&` or to one writer with `&mut`. You have structs, enums, pattern matching, generics, traits, closures and `async`. The README's acknowledgments say Rattle's syntax, type system, MIR and standard library all follow Rust's, and its borrow checker follows Polonius. One nice detail: the borrow checker tracks loans separately along each path, so returning a borrow in one branch doesn't block the others.
+Ownership, borrowing and the standard library work the way you expect. Each value has a single owner, who can lend it to many readers with `&` or to one writer with `&mut`. You have structs, enums, pattern matching, generics, traits, closures and `async`. Rattle's syntax, type system, MIR (the compiler's simplified form of your code) and standard library all follow Rust's. Its borrow checker follows Polonius, a newer design for Rust's borrow checker. One nice detail: it tracks each borrow separately along each path through a function, so returning a borrow in one branch doesn't block the others.
 
 Iterator chains and closures carry over too. The guide picks this function to show that Rattle proves ordinary Rust safe "without any contracts or handwritten proofs":
 
@@ -44,9 +44,9 @@ It walks the characters of `word`, keeps only the letters, gathers them into a n
 
 ## The Rust dialect
 
-Rattle files normally end in `.rt` and hold plain Rattle. A file is in the **Rust dialect** if its name ends in `.rs`, or if it has `#![dialect(Rust)]` at the top. The first programs README says that line is the only edit made to each of its 26 ordinary programs.
+Rattle files normally end in `.rt` and hold plain Rattle. A file is in the **Rust dialect** if its name ends in `.rs`, or if it has `#![dialect(Rust)]` at the top. In the repo's `first_programs` folder, that line is the only edit made to each of the 26 ordinary programs.
 
-In the dialect, Rattle puts Rust's run-time checks back. Integer overflow, division by zero, a shift that's out of range and a bad index all panic. A cast between integers truncates, a float may be NaN, and every type you declare can be dropped without a `derive`. The dialect README calls it "sugar for ordinary Rattle": the borrow checker, MIR and the backends never see it, so a dialect program gets an ordinary verdict. The two dialects can call each other.
+In the dialect, Rattle puts Rust's run-time checks back. Integer overflow, division by zero, a shift that's out of range and a bad index all panic. A cast between integers truncates, a float may be NaN, and every type you declare can be dropped without a `derive`. Under the hood, the dialect is just a nicer way to write ordinary Rattle: the borrow checker, MIR and the backends never see it, so a dialect program gets an ordinary verdict. The two dialects can call each other.
 
 Those panics are real. Here's part of a water meter program from the first programs:
 
@@ -64,7 +64,7 @@ Those panics are real. Here's part of a water meter program from the first progr
 
 From [tests/first_programs/meter_ring_buffer/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/meter_ring_buffer/src/main.rt), lines 69 to 77.
 
-Each day, it subtracts the previous day's liters from today's. The readings are `u32`, which can't go below zero. On Sunday that's 175 minus 240, which doesn't fit. In the dialect that overflow panics, so the program stops there. The first programs README lists `meter_ring_buffer` among the six programs that end in a panic, and its expected output stops after Saturday. The program still has a verdict, because a verdict with no contract only says it's safe.
+Each day, it subtracts the previous day's liters from today's. The readings are `u32`, which can't go below zero. On Sunday that's 175 minus 240, which doesn't fit. In the dialect that overflow panics, so the program stops there. `meter_ring_buffer` is one of the six first programs that end in a panic, and its expected output stops after Saturday. The program still has a verdict, because a verdict with no contract only says it's safe.
 
 The rest of this page is about plain Rattle, where the differences live.
 
@@ -112,14 +112,14 @@ From [tests/runner/stack/src/lib.rt](https://github.com/anthropics/rattle/blob/m
 
 `wrapping_add` adds the two results and wraps past 255, so there's no overflow goal to prove. The bound also has two words you'd never write in Rust. `Unconditional` asks for a closure that can always be called, so calling it leaves no `requires` to prove. `Drop` comes up in the next section. To allow NaN in floats, use `std::num::MaybeNan<f64>`.
 
-One detail is easy to miss. The guide says a `usize` "may have 32 bits, unless the crate has `#![targets("x86_64-linux")]`." So without that line, your goals have to hold for a 32-bit `usize` too.
+One detail is easy to miss. A `usize` may have 32 bits, unless the crate has `#![targets("x86_64-linux")]`. So without that line, your goals have to hold for a 32-bit `usize` too.
 
 ## Types are linear unless they implement Drop
 
 This is the biggest change. Rattle has three kinds of types, and they differ in what happens when a value goes out of scope:
 
 - **Linear**, the default. A value must be used up exactly once, so letting it go out of scope is an error that the compiler reports.
-- **`Drop`**. These are affine, like most Rust types: a value may go out of scope, and the compiler drops it for you.
+- **`Drop`**. These behave like most Rust types: a value may go out of scope, and the compiler drops it for you.
 - **`Copy`**. A value can go out of scope, and it can be duplicated with a plain memory copy. These types have no destructor.
 
 Here's a linear type at work:
@@ -158,13 +158,13 @@ Type parameters are linear by default too. So generic code that drops a `T` need
 
 ## Panics abort
 
-Rattle has no unwinding. A panic kills the process with `SIGILL`, and no destructors run. Most of the library's panics print a message to standard error, but `panic!` and `assert!` generally only print in crates that use the Rust dialect. A stack overflow kills the process silently, with `SIGTRAP`.
+Rattle has no unwinding. A panic kills the process with `SIGILL`, and no destructors run. A signal is a message that Linux sends to a process, and `SIGILL`, short for "illegal instruction", ends it on the spot. Most of the library's panics print a message to standard error, but `panic!` and `assert!` generally only print in crates that use the Rust dialect. A stack overflow kills the process silently, with `SIGTRAP`.
 
 So there's no catching a panic and carrying on. If your Rust habit is to rely on cleanup code running during a panic, drop that habit here.
 
 ## Every type has a size
 
-In Rattle, `str`, `[T]` and `dyn Trait` aren't types at all. Pointers like `&[T]` and `Box<dyn Trait>` are library structs two words wide. A generic item takes these as arguments only if it explicitly supports them. In practice you still write `&str` and `&[u8]`, as `normalize` does above. What changes is underneath: a `&[T]` is a struct from the library, not a pointer to a value of unknown size.
+In Rattle, `str`, `[T]` and `dyn Trait` aren't types at all. Pointers like `&[T]` and `Box<dyn Trait>` are library structs two machine words wide. A generic item only accepts these pointer types as arguments if it explicitly supports them. In practice you still write `&str` and `&[u8]`, as `normalize` does above. What changes is underneath: a `&[T]` is a struct from the library, not a pointer to a value of unknown size.
 
 ## Generics and threads
 
@@ -187,13 +187,13 @@ From [tests/programs/mutex/src/main.rs](https://github.com/anthropics/rattle/blo
 - `*guard += 1` adds one to the number behind the lock.
 - `drop(guard)` lets go of the lock, and `*count.lock()` takes it again to read the new value.
 
-The file's doc comment says "A mutex with no level needs no clause and no proof, whatever its holder does." The catch is that a plain `Mutex` may deadlock. To rule that out, Rattle has `Mutex<T, Leveled>`, which gives each lock a number, its level. You then prove that your code takes locks from the highest level to the lowest, and that every guard is dropped or released. The guide adds that Rattle proves a program can't deadlock only if its `main` is `#[total]`.
+The file's doc comment says "A mutex with no level needs no clause and no proof, whatever its holder does." The catch is that a plain `Mutex` may deadlock. To rule that out, Rattle has `Mutex<T, Leveled>`, which gives each lock a number, its level. You then prove that your code takes locks from the highest level to the lowest, and that every guard is dropped or released. Rattle proves a program can't deadlock only if its `main` is `#[total]`.
 
-Two more differences: dropping a `JoinHandle` detaches its thread, and `Relaxed` atomics behave like acquires or releases.
+Two more differences: dropping a `JoinHandle` detaches its thread, and `Relaxed` atomics behave like acquires or releases, which are stronger memory orderings in Rust.
 
 ## No package manager, and Bazel instead of Cargo
 
-Rattle has no package manager. The guide's list of what's missing includes procedural macros, build scripts and a package manager. The README adds that Rattle "currently assumes a monorepo-like setup driven by Bazel and doesn't provide any package registry."
+Rattle has no package manager, no build scripts and no procedural macros. It assumes a monorepo-like setup, one big repository built with Bazel, and there's no package registry like crates.io.
 
 So each crate has a `BUILD.bazel` file with a `rattle_binary` or `rattle_library` rule, and you build with `bazel build`. The [project layout](/project-layout/) and [build commands](/building/) pages cover this. A few more Rust features are missing too: `static mut`, `union`, `repr(packed)`, `asm!`, `core::arch` and `include_bytes!`.
 
@@ -207,7 +207,7 @@ Rust checks at run time, or trusts you inside `unsafe`. Plain Rattle asks for a 
 |---|---|---|---|
 | Overflow, bad index | Index checked at run time, overflow checked in debug builds | Panics | Each needs a proof, no run-time check |
 | Leaving a value unused | Dropped | Dropped | Error, unless the type is `Drop` or `Copy` |
-| Panic | Unwinds by default | Aborts | Aborts with `SIGILL`, no destructors |
+| Panic | Unwinds by default | Aborts with `SIGILL`, no destructors | Aborts with `SIGILL`, no destructors |
 | `str`, `[T]`, `dyn Trait` | Unsized types | Not types | Not types; `&[T]` and `Box<dyn Trait>` are library structs |
 | Generics | Monomorphized | May be compiled once, verified once | May be compiled once, verified once |
 | Packages | Cargo and crates.io | Bazel, no registry | Bazel, no package manager or registry |
@@ -220,7 +220,7 @@ Rust checks at run time, or trusts you inside `unsafe`. Plain Rattle asks for a 
 - Types are linear by default; derive `Drop` to get Rust's usual behavior.
 - Panics abort with no unwinding, and crates are built with Bazel, not Cargo.
 
-Next up: [Rattle Get Started](/get-started/).
+Next up: [Rattle for Python Developers](/rattle-for-python/). If Rust is your main language, you can skip ahead to [Rattle Get Started](/get-started/).
 
 ## Quick check
 

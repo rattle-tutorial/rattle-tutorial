@@ -79,7 +79,7 @@ pub fn max(x: u8, y: u8) -> u8
 
 From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), lines 55 to 60.
 
-The only AnTT is the clause: `result ≡ specs.larger x y`, "the return value equals the larger of `x` and `y`". The guide explains AnTT's syntax as it goes, and for simple goals a tactic, an automatic proof search, may do the proving for you: the guide's `Even` example leaves two goals, "which the default tactic in the next section proves." For longer proofs, AnTT's own primer teaches the language.
+The only AnTT is the clause: `result ≡ specs.larger x y`, "the return value equals the larger of `x` and `y`". The guide explains AnTT's syntax as it goes. For simple goals, a tactic, an automatic proof search, may do the proving for you. In the guide's small `Even` example, a type that only holds even numbers, the default tactic proves both of the goals it leaves. For longer proofs, AnTT's own primer teaches the language.
 
 Sources: [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md) and [antt/docs/primer.md](https://github.com/anthropics/rattle/blob/main/antt/docs/primer.md). See also [Rattle Contracts](/contracts/).
 
@@ -146,13 +146,17 @@ Source: [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/do
 
 ### Can I skip proofs while I iterate?
 
-Yes, in a few ways. `bazel run //PACKAGE:NAME.dev` rechecks only what changed. `proved = False` in a rule skips its proofs. `rattle build --unproved` skips them and works without Bazel. The guide is clear about the price: "Rattle makes no guarantees for these builds, even for safe code."
+You can check faster, or skip proofs completely.
+
+While you work on a large crate, `bazel run //PACKAGE:NAME.dev` rechecks only what changed, and it lets you leave holes in a proof. It still checks proofs, but it gives no verdict, so you need a normal build at the end.
+
+To skip proofs completely, set `proved = False` in a rule, or build with `rattle build --unproved`, which works without Bazel. The guide warns about the price of those two: "Rattle makes no guarantees for these builds, even for safe code."
 
 Source: [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md). See also [Rattle Build Commands](/building/).
 
 ### Can I use crates from crates.io?
 
-Not through a package manager, because Rattle doesn't have one. The guide lists procedural macros, build scripts and a package manager as missing, and the top-level README says Rattle "assumes a monorepo-like setup driven by Bazel and doesn't provide any package registry."
+Not through a package manager, because Rattle doesn't have one. It also has no build scripts and no procedural macros. Rattle assumes a monorepo-like setup, one big repository built with Bazel, and there's no package registry.
 
 Source: [README.md](https://github.com/anthropics/rattle/blob/main/README.md). See also [Rattle Limitations](/limitations/).
 

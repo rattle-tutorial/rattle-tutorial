@@ -5,7 +5,7 @@ description: "How Rattle turns your code into named goals, how a proof file answ
 
 import Quiz from '../../components/Quiz.astro';
 
-A contract says what a function promises. A proof is what makes the build believe it. This page shows what the compiler asks you to prove, what it hands you to work with, and how real proof files answer. It starts with a proof that's one word long and works up to the guide's `max`. It builds on [Rattle AnTT Basics](/antt-basics/).
+A contract says what a function promises. A proof is what makes the build believe it. The compiler asks the questions, hands you the facts it knows, and checks your answers. The first proof below is one word long, and by the end you'll read the guide's proof of `max` line by line. It builds on [Rattle AnTT Basics](/antt-basics/).
 
 ## Goals: the compiler's questions
 
@@ -13,7 +13,7 @@ A **goal** is a fact the compiler needs before it accepts your function. "The re
 
 You don't prove everything yourself. For most safe code, the guide says, "the compiler handles the reasoning about memory and leaves you a list of goals". Think of it as a form with blank boxes. The compiler prints the form, one box per goal, and your proof file fills in every box. The guide uses the same picture: "proving a function is like filling in a struct."
 
-Each goal has a name that says where it came from. The derivation README lists the names:
+Each goal has a name that says where it came from. Here are the common ones, from the derivation README:
 
 | What the code does | Goal name | What you prove |
 |---|---|---|
@@ -61,7 +61,7 @@ If the body returned 8 instead, `refl` would no longer fit, and the build would 
 
 ## Using what a call promises
 
-Most proofs lean on facts, and the most common fact is what a function you called promises. The `allowing/frugal` test program is a good first look:
+Most proofs lean on facts, and the most common fact is what a function you called promises. The `allowing/frugal` test program is a good first look. Each function has a `spec` line, which you can skip for now: it's a limit on what the function may do, and the point of this test is that its verdict says the program never aborts for lack of heap. Read the `ensures` lines, since those are what the proofs are about.
 
 ```rust
 fn half(number: u8) -> u8
@@ -81,7 +81,7 @@ fn main() -> u8
 
 From [tests/programs/allowing/frugal/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/allowing/frugal/src/main.rt), lines 6 to 18.
 
-You can skip the `spec` lines for now. The reference describes a `spec` like this as "a limit on what it does", and the file's opening comment explains the point of the test: its verdict says the program never aborts for lack of heap. The `ensures` lines are what the proofs are about:
+And here are the proofs:
 
 ```text
 pub half {𝓁} : needs.half-needs {𝓁}
@@ -109,7 +109,7 @@ AnTT computes plain arithmetic on fixed numbers by itself (the primer's examples
 
 The compiler finds your answer by its name, so the name matters. A function `f` in module `m` is answered as `m-f`. Crate `a`'s methods `Tally::new` and `Tally::count` become `impl-Tally-new` and `impl-Tally-count`.
 
-You don't have to answer a function all at once. The derivation README gives four ways, and the first that applies wins:
+You don't have to answer a function all at once. There are four ways, and the first that applies wins:
 
 | You write | What it answers |
 |---|---|
@@ -122,9 +122,9 @@ The first row is for raw pointers, and for now some safe code. The guide warns t
 
 ## What is known
 
-Each field of the record is a function. Its argument, which real files call `known`, holds the facts you may use at that point in the code. The guide calls `λ known. ..` "a closure, and its argument holds the facts that you can use."
+Each field of the record is a function. Its argument, which real files call `known`, holds the facts you may use at that point in the code.
 
-The facts are named after the steps of your code. Some rows of the derivation README's table:
+The facts are named after the steps of your code:
 
 | Step in the code | Name in `known` | What it holds |
 |---|---|---|
@@ -132,8 +132,8 @@ The facts are named after the steps of your code. Some rows of the derivation RE
 | A call | The callee's name, as in `known.half` | `result`, `ensures` |
 | An operator | The variable it sets, as in `known.sum` | `result`, `is` |
 | A test | As in `if-done` | `is` |
-| A branch, once its arms join | As in `if-x-y` | The changed places, and `branch` |
-| A loop | As in `loop-index` | The changed places, and `invariant` |
+| A branch, once its arms join | As in `if-x-y` | The variables and fields it changed, and `branch` |
+| A loop | As in `loop-index` | The variables and fields it changed, and `invariant` |
 
 Numbers also come with their ranges, so a `u8` is known to be below 256 without your saying so.
 
@@ -190,6 +190,8 @@ fn main() -> u8
 
 From [tests/programs/macros/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/src/main.rt), lines 49 to 54.
 
+You can ignore the `_digits` line. It's there to exercise the file's other macro and a `char`, and none of the three goals below is about it. Here's the answer:
+
 ```text
 pub main {𝓁} : main-needs {𝓁}
 main = record {
@@ -201,23 +203,23 @@ main = record {
 
 From [tests/programs/macros/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/proofs/Lib.antt), lines 20 to 25.
 
-Three goals, three fields. `overflow_sub-result` is about `BASE - 1`: 10 minus 1 doesn't go below zero. `double_of_next-requires` is the callee's `requires { value < 100 }`, and 9 is below 100. `returns` is the `ensures`: the callee promises `2 * value + 2`, which is 20 for 9. `omega`, a tactic for arithmetic, answers each one. It helps that goals see a constant's value, which the derivation README says "computes".
+Three goals, three fields. `overflow_sub-result` is about `BASE - 1`: 10 minus 1 doesn't go below zero. That value goes straight into a call, with no variable of its own, and this is the name the compiler gives the goal. `double_of_next-requires` is the callee's `requires { value < 100 }`, and 9 is below 100. `returns` is the `ensures`: the callee promises `2 * value + 2`, which is 20 for 9. `omega`, a tactic for arithmetic, answers each one. That works because a goal can see that `BASE` is 10: a constant's value is something AnTT computes.
 
 ## What the build prints
 
-When a goal is still open, the build fails. The guide says it "prints each open goal along with what is known at that point in the code", and the derivation README adds that it then prints "declarations to paste for the invariants and the first answer". So a failing build hands you the empty form and the facts you may use to fill it.
+When a goal is still open, the build fails. It prints each open goal along with what is known at that point in the code, and then declarations you can paste in to start your invariants and your first answer. So a failing build hands you the empty form and the facts you may use to fill it.
 
-When everything checks, there's little to see: "A passing build prints nothing about its proofs except for any axioms." The result is the program's **verdict**, which the reference describes as the verified executable, `NAME.verdict`. Its printout lists any axioms, plus notes on unusual options, such as changed limits or a small stack.
+When everything checks, there's little to see. In the guide's words: "A passing build prints nothing about its proofs except for any axioms." What you get is the program's **verdict**: the verified executable, `NAME.verdict`, together with the claim it was checked against. Its printout lists any axioms, plus notes on unusual options, such as changed limits or a small stack.
 
 :::tip[Trust the exit status]
 The reference says `NAME.verdict` and its copy in `bazel-bin/` are the last successful build's, and "can stay there after a build that fails". So go by Bazel's exit status, not by whether the files exist.
 :::
 
-While you work, `bazel run //PACKAGE:NAME.dev` rechecks only what changed, and `-- --only PREFIX` narrows it to some functions. The reference is clear that it "gives no verdict", so finish with a normal build.
+While you work, `bazel run //PACKAGE:NAME.dev` rechecks only what changed, and `-- --only PREFIX` narrows it to some functions. It gives no verdict, though, so finish with a normal build.
 
 ## Axioms
 
-An axiom is a fact that's assumed without proof. By default, proofs can't use any. If you need classical mathematics, the guide says you can allow two in the crate's Bazel rule: excluded middle (every statement is either true or false) and choice.
+An axiom is a fact that's assumed without proof. By default, proofs can't use any. If you need classical mathematics, you can allow two in the crate's Bazel rule: excluded middle (every statement is either true or false) and the axiom of choice, another standard rule of classical mathematics.
 
 ```python
 rattle_library(name = "shapes", axioms = ["Prim.Axiom.lem", "Prim.Axiom.ac"])
@@ -225,9 +227,9 @@ rattle_library(name = "shapes", axioms = ["Prim.Axiom.lem", "Prim.Axiom.ac"])
 
 From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), section "Axioms".
 
-What the docs say about this option:
+A few rules come with it:
 
-- `lem` is only for propositions, and `ac` only for sets.
+- Each one covers only one kind of type, which the reference calls propositions for `lem` and sets for `ac`. You won't need that difference to read Rattle code.
 - Every crate that depends on this one has to list the same axioms, and so does its `rattle_test`.
 - Verifying a program prints each axiom's name and type, and writes the list to `NAME.verdict.axioms`.
 - A crate can't declare its own axioms. It can use ones that an AnTT library declares, through a `rattle_logic`.

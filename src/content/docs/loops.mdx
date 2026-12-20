@@ -5,7 +5,7 @@ description: "How to prove things about loops in Rattle: invariants and measures
 
 import Quiz from '../../components/Quiz.astro';
 
-Loops ask more of you than straight-line code. The compiler can't run your loop on every possible input, so you describe one turn of it instead, and the proof takes care of the rest. You say what stays true on every turn, and, when the function has to finish, why the loop ends. This page shows where those two facts go, what goals a loop leaves, and walks through real loops one turn at a time.
+Loops ask more of you than straight-line code. The compiler can't run your loop on every possible input, so you describe one turn of it instead, and the proof takes care of the rest. You say what stays true on every turn, and, when the function has to finish, why the loop ends. Get those two facts right and a loop of any length is covered.
 
 ## Two things a loop can need
 
@@ -14,84 +14,23 @@ The guide defines both in a sentence each:
 - An **invariant** is "a fact that holds on every iteration". You give one to prove something about what a loop computes.
 - A **measure** is "a number that always decreases". You give one to prove that a loop, or a recursive function, ends.
 
+A loop invariant isn't the same thing as a type's invariant from [Rattle Invariants & Models](/invariants-and-models/), though the idea is close: both are facts that stay true. A type's invariant holds for every value of the type, and a loop's holds on every turn of one loop.
+
 An everyday picture helps. Say you're counting a stack of exam papers. At any moment, the papers you've counted plus the papers still in the pile equal the total. That's an invariant: it's true before you start, each paper you move keeps it true, and when the pile is empty it hands you the answer. The number of papers left in the pile is a measure. It drops by one with every paper, and it can't drop below zero, so you're bound to finish.
 
-You write the invariant yourself. The derivation README says plainly: "A tactic doesn't find a loop's invariant."
+You write the invariant yourself, because no tactic will find one for you.
 
-When do you need a measure? The derivation README says a function "may run forever unless it is `#[total]`. Then each loop but a `for` also needs a measure." A `for` loop that's given no measure ends by how many items it has left, and the default tactic answers its goal. In a function that isn't total, only a loop under a lock with a level needs one.
+When do you need a measure? A function that isn't `#[total]` may run forever, so its loops usually need none. In a `#[total]` function, every loop except a `for` needs one. A `for` loop that's given no measure ends by how many items it has left, and the default tactic answers its goal. Outside total functions there's one more case: a loop that runs while it holds a lock with a level needs a measure too. Levels are explained in [Rattle Threads & Locks](/threads/).
 
 ## Where they go
 
-Both go in `proofs/Invariants.antt`. That file plays a different role from the other proof files. The derivation README explains that `Invariants.antt` "gives what goals are stated with, such as each loop's invariant. The other files prove the goals, and no answer can change one."
+Both go in `proofs/Invariants.antt`. That file plays a different role from the other proof files. It helps state the questions: an invariant you write there becomes part of the goals. The other files answer the goals, and no answer can change a question.
 
-So the invariant you write there becomes part of the questions, and then the default tactic, or your own answers in other files, answer them. One more difference: the files of `proofs/` are listed with `pub mod` lines, but the reference says `proofs/Invariants.antt` "takes no such line". In `vec/app`, for example, `proofs/Lib.antt` lists `Main` and `Nodes` and never mentions `Invariants`.
-
-## The smallest loop: a countdown
-
-Start with a loop that needs a measure and nothing else. In the `destructors/detached` test program, `watch` waits for another thread to report in, and gives up after a fixed number of tries:
-
-```rust
-/// Gives 100 if it hears from that thread before it gives up.
-fn watch(log: Log) -> u8
-    total_if { 2 < this-call.lock_limit }
-{
-    thread::join(move || hold(log), || {});
-
-    let mut tries: u32 = 4_000_000_000;
-    while tries != 0 {
-        if log.0.load(Ordering::Relaxed) >= 100 {
-            return 100;
-        }
-        tries -= 1;
-    }
-    0
-}
-```
-
-From [tests/programs/destructors/detached/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/destructors/detached/src/main.rt), lines 44 to 58.
-
-The crate is marked `#![total]`, and `watch` has a `total_if` clause saying when it must end, so this `while` loop needs a measure. `watch` has no `ensures`, though, so there's nothing about its work to carry from turn to turn. Here's its entry in `proofs/Invariants.antt`:
-
-```text
-abbrev pub watch {𝓁} : watch-given {𝓁, _}
-watch = record { loop-tries = λ _. Unit {0}; loop-tries-measure = λ now. now.tries }
-```
-
-From [tests/programs/destructors/detached/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/destructors/detached/proofs/Invariants.antt), lines 15 and 16.
-
-- `watch-given` is the record type that `Invariants.antt` fills in for `watch`, just as a needs record is filled in for a proof.
-- `loop-tries` is the loop's name. A loop that isn't a `for` is named after the first variable that its first exit tests, and the test here is `tries != 0`.
-- The invariant is `λ _. Unit {0}`. `Unit` is the statement that's always true, so this says "nothing to remember".
-- The measure is `λ now. now.tries`. `now` is the loop's state on some turn, and `now.tries` is the counter. It goes down by one every turn.
-
-And here's the part of `proofs/Lib.antt` that answers `watch`'s goals:
-
-```text
-pub watch {𝓁} : needs.watch-needs {𝓁}
-watch = record {
-  join-ends = λ _ has_levels. (omega only has_levels, tt, tt);
-  join-allowed = λ _. elim [ inl cause ↦ cause.1 | inr cause ↦ cause ];
-  loop-tries-init = λ _. tt;
-  loop-tries-preserved = λ _. tt;
-  overflow_sub-tries = λ known. omega only known.loop-tries-test.is;
-  loop-tries-smaller = λ known. omega only (known.loop-tries-test.is, known.tries.is);
-}
-```
-
-From [tests/programs/destructors/detached/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/destructors/detached/proofs/Lib.antt), lines 18 to 26.
-
-The first two fields are about the `thread::join` call at the top, not the loop, so skip them here ([Rattle Threads & Locks](/threads/) covers joins). The other four are the loop's goals:
-
-1. `loop-tries-init`: the invariant holds when the loop starts. The invariant is `Unit`, and `tt` is its one proof, so there's nothing to do.
-2. `loop-tries-preserved`: one turn keeps the invariant. Again `tt`.
-3. `overflow_sub-tries`: `tries -= 1` doesn't go below zero. `known.loop-tries-test.is` is the fact from the loop's test, that `tries` isn't 0, and `omega` needs nothing more.
-4. `loop-tries-smaller`: the measure went down. `known.tries.is` is the fact that the subtraction `tries -= 1` gives. With the test's fact beside it, `omega` sees that the new value is smaller.
-
-The test's `BUILD.bazel` expects exit status 100, so the other thread does report in before the countdown runs out.
+So once you've written an invariant, the default tactic, or your own answers in other files, has to prove the goals it creates. One more difference: the files of `proofs/` are listed with `pub mod` lines, but `proofs/Invariants.antt` takes no such line. In `vec/app`, for example, `proofs/Lib.antt` lists `Main` and `Nodes` and never mentions `Invariants`.
 
 ## Counting readings, turn by turn
 
-Now a loop whose invariant does real work. The reference walks through a function in a crate named `spikes`. It counts how many readings are above a limit. First comes the spec, which counts the same thing on a list:
+Start with the reference's worked example, because you can check it on paper. It's a function in a crate named `spikes` that counts how many readings are above a limit. First comes the spec, which counts the same thing on a list:
 
 ```text
 abbrev pub above : ℕ → List ℕ → ℕ
@@ -138,11 +77,11 @@ All three blocks are from [docs/REFERENCE.md](https://github.com/anthropics/ratt
 
 Take the file a line at a time:
 
-1. The first two lines are the usual header, but in this file the module is called `invariants`.
-2. `count_above-given` comes from `Rattle.spikes.crate.given`. The reference says that module "has what `Invariants.antt` gives" each function.
-3. `{𝓁, _}` passes two levels. The derivation README says that when `f` has a loop invariant, `f-given` takes a second level, "which AnTT infers from `f-given {𝓁, _}`".
-4. `loop-x` is the loop's name. The reference: "The loop is named after its variable". This is a `for &x` loop, so it's `loop-x`.
-5. `λ now.` receives the loop's state on some turn. `now.count` and `now.limit` are variables. `now.x-iterator` is, in the reference's words, "the list of what is left". `now.readings.now` is the whole slice, since an invariant sees what a `&` points to as its `.now`.
+1. The first two lines are the usual header of a proof file, but in this file the module is called `invariants`.
+2. `count_above-given` is the record type that this file fills in for `count_above`, just as a needs record is filled in for a proof. It comes from `Rattle.spikes.crate.given`, the module of what `Invariants.antt` gives each function.
+3. `{𝓁, _}` passes two levels. It's boilerplate: a function with a loop invariant takes a second level, and the `_` lets AnTT fill it in.
+4. `loop-x` is the loop's name. A loop is named after its variable, and this is a `for &x` loop, so it's `loop-x`.
+5. `λ now.` receives the loop's state on some turn. `now.count` and `now.limit` are variables. `now.x-iterator` is the list of what's left. `now.readings.now` is the whole slice, since an invariant sees what a `&` points to as its `.now`.
 6. The `×` joins two facts, so the invariant says both.
 
 The first half is the stack of exam papers again: the count so far, plus the count in what's left, equals the count in the whole slice. Work it through on paper with three readings, 5, 12 and 3, and a limit of 4. Two of the readings, 5 and 12, are above 4, so the whole slice's count is 2. Each row is a moment when the loop is about to take its next reading:
@@ -156,11 +95,74 @@ The first half is the stack of exam papers again: the count so far, plus the cou
 
 The sum never moves. That's what "holds on every iteration" means. In the last row nothing is left, and the spec says `above _ [] = 0`, so `count` alone equals the whole count. That's exactly the `ensures`.
 
-The second half says that `count` plus the length of what's left is at most the slice's length. In the table that's 0 + 3, 1 + 2, 2 + 1 and 2 + 0, all at most 3. So `count` can never pass the slice's length, and the derivation README says a slice's length is known to fit a `usize`. That's what keeps `count += 1` from overflowing. The reference sums both halves up: "The first half of the invariant gives the `ensures`, and the second shows that `count` doesn't overflow."
+The second half says that `count` plus the length of what's left is at most the slice's length. In the table that's 0 + 3, 1 + 2, 2 + 1 and 2 + 0, all at most 3. So `count` can never pass the slice's length, and a slice's length is known to fit a `usize`. That's what keeps `count += 1` from overflowing. The reference sums both halves up: "The first half of the invariant gives the `ensures`, and the second shows that `count` doesn't overflow."
 
-It finishes: "The default tactic proves each goal." And since this is a `for` loop, it "needs no measure". One that needs a measure has a second field, such as `loop-index-measure = λ now. length now.bytes - now.index`.
+It finishes: "The default tactic proves each goal." And since this is a `for` loop, it needs no measure. A loop that needs one has a second field, such as `loop-index-measure = λ now. length now.bytes - now.index`.
 
-## A while loop with a measure
+## A countdown that only needs a measure
+
+`count_above` needed an invariant and no measure. The opposite case is just as common: a loop in a function that must end, with nothing to remember from turn to turn. In the `destructors/detached` test program, `watch` waits for another thread to report in, and gives up after a fixed number of tries:
+
+```rust
+/// Gives 100 if it hears from that thread before it gives up.
+fn watch(log: Log) -> u8
+    total_if { 2 < this-call.lock_limit }
+{
+    thread::join(move || hold(log), || {});
+
+    let mut tries: u32 = 4_000_000_000;
+    while tries != 0 {
+        if log.0.load(Ordering::Relaxed) >= 100 {
+            return 100;
+        }
+        tries -= 1;
+    }
+    0
+}
+```
+
+From [tests/programs/destructors/detached/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/destructors/detached/src/main.rt), lines 44 to 58.
+
+Don't let the thread call at the top distract you. The loop is what matters here. The crate is marked `#![total]`, and `watch` has a `total_if` clause saying when it must end, so this `while` loop needs a measure. `watch` has no `ensures`, though, so there's nothing about its work to carry from turn to turn. Here's its entry in `proofs/Invariants.antt`:
+
+```text
+abbrev pub watch {𝓁} : watch-given {𝓁, _}
+watch = record { loop-tries = λ _. Unit {0}; loop-tries-measure = λ now. now.tries }
+```
+
+From [tests/programs/destructors/detached/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/destructors/detached/proofs/Invariants.antt), lines 15 and 16.
+
+- `watch-given` is the record type that `Invariants.antt` fills in for `watch`.
+- `loop-tries` is the loop's name. A loop that isn't a `for` is named after the first variable that its first exit tests, and the test here is `tries != 0`.
+- The invariant is `λ _. Unit {0}`. `Unit` is the statement that's always true, so this says "nothing to remember". The `{0}` is a level, the same kind of boilerplate as `𝓁`.
+- The measure is `λ now. now.tries`. `now` is the loop's state on some turn, and `now.tries` is the counter. It goes down by one every turn.
+
+And here's the part of `proofs/Lib.antt` that answers `watch`'s goals:
+
+```text
+pub watch {𝓁} : needs.watch-needs {𝓁}
+watch = record {
+  join-ends = λ _ has_levels. (omega only has_levels, tt, tt);
+  join-allowed = λ _. elim [ inl cause ↦ cause.1 | inr cause ↦ cause ];
+  loop-tries-init = λ _. tt;
+  loop-tries-preserved = λ _. tt;
+  overflow_sub-tries = λ known. omega only known.loop-tries-test.is;
+  loop-tries-smaller = λ known. omega only (known.loop-tries-test.is, known.tries.is);
+}
+```
+
+From [tests/programs/destructors/detached/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/destructors/detached/proofs/Lib.antt), lines 18 to 26.
+
+The first two fields are about the `thread::join` call at the top, not the loop, so skip them here ([Rattle Threads & Locks](/threads/) covers joins). The other four are the loop's goals:
+
+1. `loop-tries-init`: the invariant holds when the loop starts. The invariant is `Unit`, and `tt` is its one proof, so there's nothing to do.
+2. `loop-tries-preserved`: one turn keeps the invariant. Again `tt`.
+3. `overflow_sub-tries`: `tries -= 1` doesn't go below zero. `known.loop-tries-test.is` is the fact from the loop's test, that `tries` isn't 0, and `omega` needs nothing more.
+4. `loop-tries-smaller`: the measure went down. `known.tries.is` is the fact that the subtraction `tries -= 1` gives. With the test's fact beside it, `omega` sees that the new value is smaller.
+
+The test's `BUILD.bazel` expects exit status 100, so the other thread does report in before the countdown runs out.
+
+## A while loop with both
 
 The `vec/app` test program has a `while` loop in a total function, so it needs a measure as well as an invariant. `Node::sum` adds up a node's value and the sums of its children:
 
@@ -193,10 +195,10 @@ impl-Node-sum = record {
 From [tests/programs/vec/app/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/proofs/Invariants.antt), lines 26 to 30.
 
 - The loop is `loop-index`, after the variable its test checks, `index < self.children.len()`.
-- The invariant has the same shape as before. `sum_from now.index ...` is the sum of the children from position `index` on, as the crate's `proofs/Invariants/Trees.antt` defines it. So the total so far, plus the children still to visit, equals the node's whole sum.
+- The invariant has the same shape as `count_above`'s first half. `sum_from now.index ...` is the sum of the children from position `index` on, as the crate's `proofs/Invariants/Trees.antt` defines it. So the total so far, plus the children still to visit, equals the node's whole sum.
 - The measure is the number of children minus `index`. It drops by one on every turn, and it's the "papers left in the pile".
 - Look at `now.self.now` in the invariant and plain `now.self` in the measure. That follows the reference's rule: "An invariant sees what a `&` variable points to as its `.now`, and a measure sees it directly."
-- `sum` also calls itself on each child. A total recursive function needs a size too, given "as `abbrev pub f-size`", and the same file has `impl-Node-sum-size` for that.
+- `sum` also calls itself on each child. A total recursive function needs a **size** too: the measure of a recursion, a number that gets smaller on each recursive call. It's given as an `abbrev pub f-size`, and the same file has `impl-Node-sum-size` for that.
 
 The `vec/app` crate sets no default tactic, so its [proofs/Nodes.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/proofs/Nodes.antt) answers every goal of `Node::sum` itself. Among them are `loop-index-init`, `loop-index-preserved` and `loop-index-smaller`, and its later answers read the invariant as `known.loop-index.invariant`.
 
@@ -225,7 +227,7 @@ Ignore the contract and read the comments. `loop-list-init` sits at the top of t
 
 ## What an invariant can see
 
-The derivation README lists the names an invariant gets:
+An invariant gets these names:
 
 | Name | What it is |
 |---|---|
@@ -235,15 +237,15 @@ The derivation README lists the names an invariant gets:
 | `x-2` | A variable that's shadowed |
 | `x-iterator` | In `for x in items`, the iterator |
 | `x`, `x-end` | In `for x in a..b`, the counter and the end |
-| `fields_of-x` | The fields of a struct that's open there |
+| `fields_of-x` | The fields of a struct that has a model or is recursive, once the code has used one of them |
 
-The measure sees the current value of each variable that's still used and isn't lent or pinned.
+The measure sees the current value of each variable that's still used and isn't lent or pinned (fixed in place in memory, as Rust's `Pin` does).
 
 :::caution[Names follow your code]
 A loop's name comes from its code, so edits can rename it. The derivation README gives an example: "Writing `i < n` as `n > i` does rename `loop-i`." The detailed threat model adds that where variables share a name, an invariant "can mean another of them than the code does, so give them different names."
 :::
 
-When a loop goal won't prove, look at the invariant first. The derivation README says "A false goal usually means that the code is wrong, or that an invariant or a contract says too little." Drop the second half of the `count_above` invariant, for example, and the goal that `count += 1` doesn't overflow would have nothing to stand on.
+When a loop goal won't prove, look at the invariant first. In the derivation README's words, "A false goal usually means that the code is wrong, or that an invariant or a contract says too little." Drop the second half of the `count_above` invariant, for example, and the goal that `count += 1` doesn't overflow would have nothing to stand on.
 
 ## Recap
 

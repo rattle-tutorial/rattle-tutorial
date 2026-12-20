@@ -5,7 +5,7 @@ description: "A tour of the 26 ordinary Rust programs in Rattle's first_programs
 
 import Quiz from '../../components/Quiz.astro';
 
-The Rattle repo has a folder of 26 small programs called `first_programs`. They're ordinary Rust: bank accounts, fractions, a maze, a to-do list, a bowling scorer. Think of them as worked examples with the answers printed at the back of the book: each program comes with the exact text it should print. The only change the repo made to each one is its first line, `#![dialect(Rust)]`, so they're the easiest Rattle code to read, and they show what the [Rust dialect](/rust-dialect/) gives you before you write a single proof.
+The Rattle repo has a folder of 26 small programs called `first_programs`. They're ordinary Rust: bank accounts, fractions, a maze, a to-do list, a bowling scorer. They're like worked examples with the answers printed at the back of the book: each program comes with the exact text it should print. The only change the repo made to each one is its first line, `#![dialect(Rust)]`, so they're the easiest Rattle code to read, and they show what the [Rust dialect](/rust-dialect/) gives you before you write a single proof.
 
 ## What a first program looks like
 
@@ -100,17 +100,17 @@ The folder's README adds one warning: don't regenerate `expected.txt` with the c
 | Program | What it does | Ends in a panic? |
 |---|---|---|
 | `bank` | Opens two accounts, tries a few transfers and prints the balances | No |
-| `bowling_night` | Scores bowling sheets for five teams and picks a winner | Yes |
-| `dungeon_crawl` | A knight fights through five rooms of monsters and picks up loot | Yes |
+| `bowling_night` | Tries to score bowling sheets for five teams and pick a winner | Yes |
+| `dungeon_crawl` | A knight tries to fight through five rooms of monsters and pick up loot | Yes |
 | `fraction_arithmetic` | Adds and multiplies fractions, then sums the first eight harmonic numbers | No |
 | `game_of_life` | Runs a glider on an 8 by 8 grid that wraps at the edges, until it comes home | No |
 | `generic_search_tree` | A search tree that holds numbers, then words | No |
 | `grades` | Reads students' scores, skips bad lines and prints a sorted report | No |
-| `grocery_receipt` | Prints two shop receipts, with tax on household items | Yes |
+| `grocery_receipt` | Tries to print two shop receipts, with tax on household items | Yes |
 | `library_loans` | Checks books out, searches titles and prints the catalog by year | No |
 | `life` | The Game of Life on a fixed-size array, counting generations until the start comes back | No |
 | `lunar_lander` | Five pilots try to land, and the results are sorted by landing speed | No |
-| `matrix_product` | Multiplies and transposes generic matrices | Yes |
+| `matrix_product` | Multiplies generic matrices and tries to transpose them | Yes |
 | `maze` | Finds the shortest path through a maze with a breadth-first search | No |
 | `maze_solver` | The same search on a different maze, written another way | No |
 | `meter_ring_buffer` | Keeps the last three daily water readings in a ring buffer | Yes |
@@ -123,7 +123,7 @@ The folder's README adds one warning: don't regenerate `expected.txt` with the c
 | `shapes` | The same kinds of shape in other sizes, sorted smallest first | No |
 | `tic_tac_toe` | Plays two games from lists of moves, rejects bad moves and finds the winner | No |
 | `todo` | A to-do list driven by commands, kept in its own module | No |
-| `weekly_timesheet` | Reads shift times and works out paid hours and pay | Yes |
+| `weekly_timesheet` | Tries to read shift times and work out paid hours and pay | Yes |
 | `word_frequency` | Counts the words in a short text and prints the most common | No |
 
 Three of them get a page of their own here: [bank](/example-bank/), [word_frequency](/example-word-frequency/) and [grades](/example-grades/).
@@ -175,7 +175,7 @@ Now notice what `classify` doesn't have. Nothing in the code says that it return
 - **No proof by hand** means nobody wrote anything in a `proofs/` folder. In the dialect, no operator, cast or index leaves a goal, so there's nothing left for a person to prove.
 - A **verdict** is what a proved build gives you: the checked executable and the facts proved about it.
 
-With no contract, the only fact left is safety. The README says it directly: "So the verdict says only that the program is safe: it may panic, run forever or print anything." Safe here means no undefined behavior, for any input. The `sum - n` in `classify` is a good example. The guard `sum > n` keeps it from going below zero, but nothing proves that. Had the guard been wrong, the subtraction would have panicked, and the verdict would still hold.
+With no contract, the only fact left is safety. In the README's words: "So the verdict says only that the program is safe: it may panic, run forever or print anything." Safe here means no undefined behavior, for any input. The `sum - n` in `classify` is a good example. The guard `sum > n` keeps it from going below zero, but nothing proves that. Had the guard been wrong, the subtraction would have panicked, and the verdict would still hold.
 
 :::note[Two separate checks]
 The verdict covers safety. Whether the output is right is what `expected.txt` is for. Keep the two apart in your head: a program can pass one and fail the other.

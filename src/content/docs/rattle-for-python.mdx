@@ -5,9 +5,9 @@ description: "Rattle explained for Python developers: types, ownership, Option, 
 
 import Quiz from '../../components/Quiz.astro';
 
-This page is for you if you write Python and want to know what Rattle would feel like. Rattle is close to Rust, so several things will be new at once: types the compiler checks, values with one owner, and errors that come back as values. On top of that, Rattle asks you to prove things that Python only checks while the program runs. Each section puts a short Python snippet next to real Rattle code from the official repo.
+Coming from Python, you'll meet several new ideas at once in Rattle. It's close to Rust, so the compiler checks your types, each value has one owner, and errors come back as values. On top of that, Rattle asks you to prove things that Python only checks while the program runs. Each section below puts a short Python snippet next to real Rattle code from the official repo.
 
-Be clear about the trade first. Python is mature, runs nearly everywhere and has a huge set of libraries. Rattle is a research preview: its README says "Rattle only supports x86-64 Linux", and its standard library is incomplete. The Python output on this page comes from Python 3.11.
+First, the trade-off. Python is mature, runs nearly everywhere and has a huge set of libraries. Rattle is a research preview: its README says "Rattle only supports x86-64 Linux", and its standard library is incomplete. The Python output on this page comes from Python 3.11.
 
 ## The big picture
 
@@ -24,7 +24,7 @@ Be clear about the trade first. Python is mature, runs nearly everywhere and has
 
 ## Types are checked before the program runs
 
-In Python, a type hint is a note for tools and readers. The [typing docs](https://docs.python.org/3/library/typing.html) say it plainly: "The Python runtime does not enforce function and variable type annotations." So this file runs, and the mistake shows up only when the bad line executes.
+In Python, a type hint is a note for tools and readers. In the words of the [typing docs](https://docs.python.org/3/library/typing.html): "The Python runtime does not enforce function and variable type annotations." So this file runs, and the mistake shows up only when the bad line executes.
 
 ```python
 def dollars(cents: int) -> str:
@@ -66,7 +66,7 @@ Output:
 total: 150.50
 ```
 
-Every first program starts with `#![dialect(Rust)]`, which turns on the Rust dialect: ordinary Rust rules, where an overflow or a bad index panics instead of needing a proof. [Rattle Rust Dialect](/rust-dialect/) covers it.
+Every program in the repo's `first_programs` folder starts with `#![dialect(Rust)]`, which turns on the Rust dialect: ordinary Rust rules, where an overflow or a bad index panics instead of needing a proof. [Rattle Rust Dialect](/rust-dialect/) covers it.
 
 ## One owner, and borrowing with `&` and `&mut`
 
@@ -89,7 +89,7 @@ True
 
 You never say who owns that list. CPython counts references, and its [garbage collector](https://docs.python.org/3/library/gc.html) "supplements the reference counting" to clean up what nothing points at any more.
 
-Rattle works like Rust. In the guide's words, each value has a single owner, who can lend it "to many readers with `&` or to one writer with `&mut`". When the owner goes out of scope, the compiler drops the value. Here's the method that opens a bank account, from the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 43 to 47:
+Rattle works like Rust. Each value has a single owner, who can lend it to many readers with `&` or to one writer with `&mut`. When the owner goes out of scope, the compiler drops the value. Here's the method that opens a bank account, from the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 43 to 47:
 
 ```rust
     fn open(&mut self, owner: &str, cents: u64) -> u32 {
@@ -225,7 +225,7 @@ transfer failed: no account with id 7
 moved 0.05 from #2 to #1
 ```
 
-Rattle can also stop dead with a panic, but a panic isn't an exception. The guide: "There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors." No `except` catches it. So use `Result` for the errors you expect, and treat a panic as the end of the program. See [Rattle Panics](/panics/).
+Rattle can also stop dead with a panic, but a panic isn't an exception. A panic is the program giving up on the spot, for example on a bad index in the Rust dialect. Nothing unwinds: the process is killed with `SIGILL`, and no destructors (cleanup code) run. A signal is a message that Linux sends to a process, and `SIGILL`, short for "illegal instruction", ends it. No `except` catches it. So use `Result` for the errors you expect, and treat a panic as the end of the program. See [Rattle Panics](/panics/).
 
 ## Integers have a size
 
@@ -311,9 +311,9 @@ pub fn half(even: u8) -> u8
 }
 ```
 
-- `requires { even % 2 ≡ 0 }` is the precondition, the same idea as the `assert`. What changes is who checks it, and when. The guide: "Each verified caller must prove `P`. Nothing checks it at run time." So a call with 7 doesn't fail at run time. It stops the build, because nobody can prove that 7 is even.
+- `requires { even % 2 ≡ 0 }` is the precondition, the same idea as the `assert`. What changes is who checks it, and when. Each verified caller has to prove it, and nothing checks it while the program runs. So a call with 7 doesn't fail at run time. It stops the build, because nobody can prove that 7 is even.
 - `ensures { result + result ≡ even }` is the postcondition. The build proves it once, for every even input, not only the ones you tried.
-- The text inside the braces is AnTT, the proof language that ships with Rattle. It never runs, so it costs nothing at run time. You can skip proofs with `proved = False` while you iterate, but then, in the guide's words, "Rattle makes no guarantees for these builds".
+- The text inside the braces is AnTT, the proof language that ships with Rattle. It never runs, so it costs nothing at run time. While you iterate, you can skip proofs with `proved = False`, a setting in the crate's build file (more on that file below). The guide warns that "Rattle makes no guarantees for these builds".
 
 If the body stops matching its contract, the build fails, so a contract is documentation that can't drift. [Rattle Contracts](/contracts/) goes further.
 
@@ -359,15 +359,15 @@ pytest works the same way. A passing test tells you about the three inputs you w
     }
 ```
 
-- `#[test]` marks a test. The runner's README says a test "passes if it returns".
+- `#[test]` marks a test. A test passes if it returns.
 - `#[total]` says it can't panic. A failing `assert!` would panic, so the build has to prove that the assertion holds for every `number` from 0 to 127, before the test ever runs. That's what "It is proved to pass" means.
 - The loop's proof also needs an invariant (a fact true on every pass) and a measure (a number that shrinks on every pass), kept in a proof file. See [Rattle Proofs](/proofs/).
 
-A test without `#[total]` can still fail when it runs, like a Python one. But the same README adds: "Tests and their helpers are proved like any function, by every build of a proved crate."
+A test without `#[total]` can still fail when it runs, like a Python one. Even so, every build of a proved crate proves its tests and their helpers, like any other function.
 
 ## pip becomes Bazel
 
-There's no `pip install`. The guide says Rattle has no "procedural macros, build scripts or a package manager", and the README adds that Rattle "currently assumes a monorepo-like setup driven by Bazel and doesn't provide any package registry." Each crate, Rattle's word for a package, has a `BUILD.bazel` file. This one is from [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
+There's no `pip install`. Rattle has no package manager, no package registry like PyPI and no build scripts. It assumes one big repository, built with Bazel. Each crate, Rattle's word for a package, has a `BUILD.bazel` file. This one is from [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
 
 ```python
 load("@rattle//bazel:rules.bzl", "rattle_binary")
@@ -390,15 +390,15 @@ rattle_binary(
 
 ## What you get in return
 
-The threat model says that, assuming the trusted base is correct, every run of a verified executable:
+The threat model lists what a verified build gives you. It starts from one assumption: the **trusted base** is correct. That's the set of parts nobody proved, such as the compiler's front end, AnTT and a model of x86 and Linux. Given that, every run of a verified executable:
 
 - has no undefined behavior, for any input and any thread schedule;
 - meets `main`'s contract, including never panicking if the contract says so;
 - terminates if `main` is total, no thread is starved, and Linux answers the runtime's calls.
 
-Day to day, the `half(7)` mistake shows up when you build, at every call site at once, and not when a user hits it. You don't read the proofs either, since AnTT checks them. To learn what a crate promises, the guide says "you only need to read its contracts, its `specs/`, the definitions that they import, and its Bazel file".
+Day to day, the `half(7)` mistake shows up when you build, at every call site at once, and not when a user hits it. You don't read the proofs either, since AnTT checks them. To learn what a crate promises, you only need to read its contracts, its `specs/`, the definitions they import and its Bazel file.
 
-It isn't magic. The trusted base includes the compiler's front end, AnTT and a model of x86 and Linux, and "A verified program can still abort by running out of stack or heap". [Rattle Limitations](/limitations/) lists the rest.
+It isn't magic. Everything above rests on the trusted base, and "A verified program can still abort by running out of stack or heap". [Rattle Limitations](/limitations/) lists the rest.
 
 :::note[A simple way to see it]
 Python finds a bad call when that line runs. Rattle finds it when you build, for every caller at once. You pay for that with more work up front.

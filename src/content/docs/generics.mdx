@@ -5,7 +5,9 @@ description: "How Rattle may compile a generic function once and proves it once 
 
 import Quiz from '../../components/Quiz.astro';
 
-Generics in Rattle look like Rust's, but the compiler is allowed to treat them differently. Rust makes a separate copy of a generic function for every type you use it with. Rattle may make one copy and hand it each type's sizes and methods while it runs, like one form with blanks that get filled in at the counter. That one choice explains two things that surprise Rust developers: a type that nests too deeply can stop a running program, and `str`, `[T]` and `dyn Trait` aren't types at all.
+Generics in Rattle look like Rust's, but the compiler is allowed to treat them differently. Rust makes a separate copy of a generic function for every type you use it with. Rattle may make one copy and hand it each type's sizes and methods while it runs, the way Swift does. That one choice explains two things that surprise Rust developers: a type that nests too deeply can stop a running program, and `str`, `[T]` and `dyn Trait` aren't types at all.
+
+One word before you start. "Size" in this lesson means how many bytes a type takes in memory. It's not the recursion size from [Rattle Loop Invariants](/loops/), which is a number that shrinks on each call.
 
 ## A trait and a box of shapes
 
@@ -55,7 +57,7 @@ Total area: 58.135
 The rectangle covers 38.7% of it
 ```
 
-Each `Box<dyn Shape>` in that vector is, in Rattle, a struct of two words: one points at the shape, and the other at a table that holds its hidden type's size and methods. The last section of this page comes back to that.
+Each `Box<dyn Shape>` in that vector is, in Rattle, a struct of two words, meaning two pointer-sized values: one points at the shape, and the other at a table that holds its hidden type's size and methods. The last section of this page comes back to that.
 
 The code reads exactly like Rust, because it's in the Rust dialect. The dialect fills in some bounds for you, and its README's table shows what it adds. A plain `dyn A` there means `dyn A + Drop` in plain Rattle, and `<T: Iterator>` means `T: Drop` and `T::Item: Drop`, since types are linear outside the dialect (see [Rattle Linear Types & Drop](/linear-types/)). It also turns `T: Sized` and `T: ?Sized` into no bound at all, for reasons you'll see at the end of this page.
 
@@ -141,7 +143,7 @@ fn leaf<F: Fn(u32) -> u32>(x: u32, f: &F) -> u32
 
 From [tests/programs/forks/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/forks/src/main.rt), lines 9 to 16.
 
-- `F: Fn(u32) -> u32` is the bound. The contract reference says a clause calls the members of a bound `T: Shape` by the name `T-Shape`, so `F-Fn` stands for this bound's contract.
+- `F: Fn(u32) -> u32` is the bound. A clause names what a bound `T: Shape` promises as `T-Shape`, so `F-Fn` stands for this bound's contract.
 - `requires { F-Fn.pre f.now x }`: the caller has to show that `f` may be called with `x`, whatever `f` turns out to be. `pre` is short for precondition.
 - `ensures { F-Fn.post f.now x result }`: the result is whatever `f` promises for `x`. `post` is the postcondition.
 - `total_if` and `panics_only_if` say that `leaf` ends if calling `f` ends, and panics only if `f` may.
@@ -160,7 +162,7 @@ The limits, from the reference:
 - All of a program's crates share one depth, so a build step refuses code that was built with another.
 - A recursion can grow its types until it hits the limit. "Each impl behind a bound counts as a level there, so a recursion that adds three impls with each call aborts after about 85 calls."
 - Every 16 fields of a tuple or a parameter list count as one level of depth.
-- A crate's proof holds for the build's depth and any larger one, or from its rule's `needs_type_depth` up.
+- A crate's proof holds at the depth it was built with, and at any larger one. If the crate's rule sets `needs_type_depth`, the proof holds from that depth up instead.
 
 There's one more limit of this kind. "An executable reserves 256 MiB of address space for the tables" that hold generic code's sizes and methods, and a rule's `table_space` sets how much. Under a `ulimit -v` that's too low for that, the program dies by `SIGSEGV` with no message.
 

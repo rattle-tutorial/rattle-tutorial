@@ -34,7 +34,7 @@ Operating system kernels aren't covered yet either. The `core` library needs no 
 
 ## A verified program can still panic
 
-Start with the plainest limit, because it surprises people. A verdict with no contract says a program is safe, and nothing more. Here's a method from a timesheet program in the first programs:
+Start with the plainest limit, because it surprises people. For a program with no contract, the verdict says it's safe, and nothing more. Here's a method from a timesheet program in the first programs:
 
 ```rust
     fn parse(line: &str) -> Self {
@@ -127,7 +127,7 @@ Nothing can check that last line against the C code. So it becomes an **axiom**,
 
 **Proofs by hand.** Code that uses raw pointers needs a handwritten proof in separation logic, a way of reasoning about who owns which piece of memory. The guide calls it "much more work". For now that's also true of some safe code.
 
-**Size.** "Very large functions and crates can also exceed AnTT's step limit." The reference adds a hard number: "One of 3,000 generated functions takes over half of AnTT's step limit, which `rattle` has no option to raise."
+**Size.** "Very large functions and crates can also exceed AnTT's step limit." The step limit is a cap on how much work AnTT will do while checking a proof. The reference adds a hard number: "One of 3,000 generated functions takes over half of AnTT's step limit, which `rattle` has no option to raise."
 
 **Generic types.** A type that's too large, nests too deeply or contains itself "may compile and then abort at run time, even in a verified program."
 
@@ -170,7 +170,7 @@ The top-level README ends with ten open questions. Here is each one in plain wor
 
 | Question | Where things stand |
 |---|---|
-| Effects | Panics, ending and system calls each have their own clause. There's no single effect system. |
+| Effects | Panics, ending and system calls each have their own clause. There's no single effect system, one way to describe every side effect a function may have. |
 | Contract legibility | Contracts are written in AnTT, which most readers don't know yet. |
 | Stack and heap overflow | The semantics model them, but nothing lets you rule them out yet. |
 | Liveness and constant time | Termination can be proved. Timing and side channels can't. |
@@ -188,7 +188,7 @@ The top-level README asks you directly: "Please do not use either for production
 ## Recap
 
 - Rattle runs only on x86-64 Linux, and it's a research preview with known holes.
-- A verdict with no contract allows panics, as `weekly_timesheet` shows; ask for `#[never_panics]` or `#[total]` if you need more.
+- For a program with no contract, the verdict allows panics, as `weekly_timesheet` shows. Ask for `#[never_panics]` or `#[total]` if you need more.
 - Missing pieces include `static mut`, `union`, procedural macros, a package manager, starting processes and most of the library's functional contracts.
 - Foreign code is trusted through axioms, and some safe code still needs proofs by hand.
 - A verified program can still abort for lack of stack or heap, and that abort meets any contract.

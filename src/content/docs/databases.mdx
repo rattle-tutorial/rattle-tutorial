@@ -1,0 +1,366 @@
+---
+title: Rattle and Databases
+description: "Rattle has no database driver yet. See what it does have instead: files saved in one step, TCP sockets and calls into C, and what each one costs you."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+If you've built an app in Python or Java, a database is the first thing you reach for when data has to outlive the program. So how does a Rattle program talk to SQLite, PostgreSQL or MySQL? The honest answer is that it doesn't, yet. This page explains why, then shows the three building blocks Rattle does have, and what each would cost you.
+
+## The short answer
+
+Rattle has no database driver. Search the official repo and you won't find a Rattle library for SQLite, PostgreSQL or MySQL. You can't install one either. The guide's list of what's missing says Rattle doesn't have "procedural macros, build scripts or a package manager", and the top-level README adds that it "doesn't provide any package registry". In Python you'd type `pip install`. In Rattle there's nowhere to install from.
+
+You can't hand the job to another program either. The guide says the standard library "can't start a process", and the `std` README says "There is no `Command`, since the logic doesn't allow its calls." So a Rattle program can't run the `sqlite3` command-line tool for you.
+
+You may spot the word SQLite in the repo. It's in a demo for the repo's formal model of x86 processors and Linux, where CPython 3.14 runs a Python script that uses "a SQLite database on disk". That's Python running on a simulated machine. It isn't Rattle code.
+
+PostgreSQL shows up once too, in the [related-work notes](https://github.com/anthropics/rattle/blob/main/rattle/RELATED_WORK.md): the standard library's `BTreeMap`, a sorted map in memory, borrows its trick for "splitting a node unevenly when keys come in order". That map is gone when the program ends.
+
+## What a database gives you, in Python
+
+Here's what you'd be replacing. This small Python 3.11 script keeps a table of laptops and their prices:
+
+```python
+import sqlite3
+
+db = sqlite3.connect("laptops.db")
+db.execute("CREATE TABLE laptops (name TEXT, cents INTEGER)")
+db.executemany(
+    "INSERT INTO laptops VALUES (?, ?)",
+    [("ThinkPad X1 Carbon", 189900), ("MacBook Air 13", 109900), ("Dell XPS 13", 129900)],
+)
+db.commit()
+
+for name, cents in db.execute("SELECT name, cents FROM laptops ORDER BY cents"):
+    print(f"{name:<20} {cents // 100}.{cents % 100:02}")
+db.close()
+```
+
+Output:
+
+```text
+MacBook Air 13       1099.00
+Dell XPS 13          1299.00
+ThinkPad X1 Carbon   1899.00
+```
+
+- `sqlite3.connect("laptops.db")` opens the database file, and creates it if it isn't there. [sqlite3](https://docs.python.org/3/library/sqlite3.html) comes with Python.
+- `executemany` inserts three rows. The `?` marks are placeholders that sqlite3 fills in, so a name never gets pasted into the SQL text. Prices are whole cents, so there's no rounding.
+- `db.commit()` makes the rows permanent, and the `SELECT` reads them back sorted by price.
+
+A second script, run afterwards, finds the rows still on disk:
+
+```python
+import sqlite3
+
+db = sqlite3.connect("laptops.db")
+print(db.execute("SELECT COUNT(*), MIN(cents) FROM laptops").fetchone())
+db.close()
+```
+
+Output:
+
+```text
+(3, 109900)
+```
+
+Here's each piece next to what Rattle has today:
+
+| You want | Python | Rattle today |
+|---|---|---|
+| A database engine in your program | `sqlite3`, in the standard library | None |
+| A driver for a database server | Installed with pip | No package manager or registry |
+| Data that outlives the program | The database file | Files you write yourself, with care |
+| Talking to a server | The driver opens the connection | A TCP socket, and the protocol is yours to write |
+| Reusing a C library | `sqlite3` wraps SQLite's C code | An `extern "C"` block, with each contract taken on trust |
+
+There's no Rattle version of those scripts, because none exists yet. The rest of the page covers the last three rows, and [Rattle for Python Developers](/rattle-for-python/) compares the rest of the language.
+
+## Building block 1: saving a file in one step
+
+The hard part of saving data isn't writing the bytes. It's not leaving a half-written file behind when something fails partway. The repo has a small program for the classic fix: write a new file, close it, and only then rename it over the old one. Its doc comment says it "Replaces the file `out` in one step".
+
+From [tests/programs/replace/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/replace/src/main.rt), lines 12 to 25:
+
+```rust
+fn replace() -> io::Result<u8>
+    requires io { length io.old ≡ 0 }
+    always io { specs.Kept specs.AllExpected io.log }
+{
+    let mut file = File::create("new")?;
+    let written = file.write(&[120])?;
+    if written == 0 {
+        File::remove("new")?;
+        return Ok(1);
+    }
+    let _closed = file.close()?;
+    File::rename("new", "out")?;
+    Ok(0)
+}
+```
+
+Read the body first, as plain Rust:
+
+- `File::create("new")?` makes a draft file. The `?` hands any error back to the caller.
+- `file.write(&[120])?` writes one byte, the letter `x`. If the write took nothing, the program removes the draft and returns status 1, and `out` was never touched.
+- `file.close()?` closes the draft. Only then does `File::rename("new", "out")?` swap it in.
+
+The two contract lines are IO contracts: rules about the program's **system calls**, the requests it makes to Linux, such as "open this file". `requires io { length io.old ≡ 0 }` says the caller has made no calls yet (`≡` means "equals"). `always io` says that after every system call, the log of calls follows the rule `AllExpected` from the crate's spec file. [Rattle IO Contracts](/io-contracts/) covers these clauses in depth.
+
+The spec file sums up that rule in a comment at its top. From [tests/programs/replace/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/replace/specs/Lib.antt), lines 4 and 5:
+
+```text
+-- It renames "new" to "out" only once that file's last two calls were a write of the byte and a close, and
+-- both succeeded. It needn't get that far, and may remove "new" instead.
+```
+
+What does the proof buy you? The repo keeps deliberately broken versions of its programs, called variants, and checks that each one fails to build. From [tests/programs/variants.sh](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/variants.sh), lines 433 to 441:
+
+```sh
+    edit replace/src/main.rt 'let _closed = file.close()?;' ''
+    edit replace/src/main.rt '"out")?;' '"out")?; let _closed = file.close()?;'
+    fails replace 'renaming before the close' 'has no field `close-_closed`'
+
+    edit replace/src/main.rt 'rename("new", "out")' 'rename("out", "new")'
+    fails replace 'renaming the other way' 'IsRename'
+
+    edit replace/src/main.rt 'remove("new")' 'remove("out")'
+    fails replace 'removing the target' 'IsRemoval'
+```
+
+Each `edit` swaps one piece of the source for another, and `fails` checks that the build then refuses it. So renaming before the close, renaming the wrong way round, or deleting `out` instead of the draft all stop the build. Those are the mistakes that lose data.
+
+A sibling program, `replace/durable`, adds the step real storage code needs: making Linux write the data to the disk before the rename. From [tests/programs/replace/durable/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/replace/durable/src/main.rt), lines 15 to 22:
+
+```rust
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    let mut file = options.open("new")?;
+    let _started = Instant::now();
+    Logged::set_len(&mut file, 4096)?;
+    Logged::sync_all(&mut file)?;
+    let _closed = file.close()?;
+    File::rename("new", "out")
+```
+
+`create_new(true)` opens `new` only if it doesn't exist yet. `set_len` makes it 4,096 bytes of zeros, and `sync_all` waits until Linux has written it out. `Instant::now()` reads a clock while the file is open, which the `std` README says a claim about files allows. The programs README lists its variants that must not prove: "Renaming before the sync. Ignoring its failure."
+
+:::caution[What a file contract doesn't promise]
+The threat model says a contract about IO "describes a program's system calls rather than what ends up on disk." The programs README adds that both programs "claim only which calls they may make, so a `main` that does nothing and exits with 0 meets their claims." The durable spec admits: "It doesn't sync the directory, so a crash may undo the rename." And for the durable version, a `new` file that a crash or an error leaves behind "has to be removed by hand".
+:::
+
+## Building block 2: talking to a server over TCP
+
+A database server such as PostgreSQL or MySQL runs as its own program, often on another machine. Clients reach it over a network connection, usually TCP, and then trade messages in the database's own format, its wire protocol. Rattle's standard library has TCP sockets, so the first half is there.
+
+Here's a short piece of socket code. From [tests/programs/allowing/system/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/allowing/system/src/main.rt), lines 24 to 32:
+
+```rust
+mod greeting {
+    use std::io::{self, Write};
+    use std::net::{SocketAddr, TcpStream};
+
+    #[unconfined]
+    pub fn greet(port: u16) -> io::Result<()> {
+        TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], port)))?.write_all("hello\n".as_bytes())
+    }
+}
+```
+
+- `#[unconfined]` marks a function that "may exit and do any IO", in the guide's words. It's required: the `std` README says "Clocks, `sleep`, sockets, `process::id` and `process::exit` need an unconfined function".
+- `TcpStream::connect` opens a connection to `port` on 127.0.0.1, the loopback address, meaning this same machine.
+- `write_all` sends six bytes. For a real database, they'd be a message in its protocol.
+
+Unconfined doesn't mean unlimited, and that's why `greet` sits in a module of its own. The crate fences each module in. From [tests/programs/allowing/system/specs/Allows.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/allowing/system/specs/Allows.antt), lines 10 to 16:
+
+```text
+abbrev pub allowances : List (String × Allowance)
+allowances = [
+  ("echoing", calls_named [ "read", "readv", "write" ]),
+  ("greeting", calls_named [ "socket", "connect", "sendto", "close" ]),
+  ("quiet", allocations),
+  ("resting", calls_named [ "nanosleep" ]),
+]
+```
+
+Each line pairs a module with the system calls it may make, and `greeting` gets four. A variant that deletes `"connect"` from the list must fail to build. But the limit allows those calls "with any operands", as the contract reference puts it, and the `std` README warns that "a limit that allows that also allows `send_to` any address." So it says which calls your code makes, not where they go or what they carry.
+
+The repo also tests both ends of a connection, in the Rust dialect (see [Rattle Rust Dialect](/rust-dialect/)). There, when `main` has no clause, as here, every function without an IO clause is unconfined. From [tests/programs/linux/tcp/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/linux/tcp/src/main.rt), lines 46 to 51 and 63 to 76:
+
+```rust
+fn connect() -> io::Result<(TcpStream, TcpStream)> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let client = TcpStream::connect(listener.local_addr()?)?;
+    let (server, _) = listener.accept()?;
+    Ok((client, server))
+}
+```
+
+```rust
+/// The state is the first byte, and the count of bytes received starts at byte 128.
+fn inspect() -> io::Result<()> {
+    let (mut client, mut server) = connect()?;
+    client.write_all(b"hello")?;
+    server.read_exact(&mut [0; 5])?;
+
+    let mut info = [0; 512];
+    let mut size = [0, 2, 0, 0];
+    let answer =
+        linux::getsockopt_tcp_info(descriptor(&server), SOL_TCP, TCP_INFO, &mut info, &mut size);
+    let is_whole = u32::from_le_bytes(size) < 512;
+    println!("{answer} state {}, received {}, whole {is_whole}", info[0], info[128]);
+    Ok(())
+}
+```
+
+- `TcpListener::bind("127.0.0.1:0")` starts a listener, and port 0 asks Linux to pick any unused port. The client connects to it, and `accept` gives the server its end.
+- In `inspect`, the client sends `hello` and the server reads exactly 5 bytes.
+- Then a raw system call asks Linux about the server's end, and the program prints the answer. `descriptor`, `SOL_TCP` and `TCP_INFO` are defined earlier in the file.
+
+The sixth line of the repo's [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/linux/tcp/output) is this call's:
+
+Output:
+
+```text
+0 state 1, received 5, whole true
+```
+
+The call returned 0, so it worked. State 1 is Linux's number for an established connection. The server counted 5 bytes received, the letters of `hello`, and the answer fit the buffer.
+
+To reach a server by name, the `std` README says a host name "is looked up in `/etc/hosts`, and then by asking the servers in `/etc/resolv.conf`". What's missing is everything after the connection. Nothing in the repo speaks PostgreSQL's or MySQL's protocol, so you'd write the login, the messages and the parsing of results yourself. The usual network chores come too: the programs README notes that what `read` returns "may not be all that was sent" on a socket of records.
+
+## Building block 3: calling C
+
+SQLite itself is a C library, and so are the official client libraries of several database servers. Rattle can call C functions, so that's a second route. The repo's example is a C file with three tiny functions. From [tests/programs/assuming/numbers/numbers.c](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assuming/numbers/numbers.c), lines 7 to 15:
+
+```c
+uint32_t quotient(uint32_t x, uint32_t y) { return x / y; }
+
+void exchange(uint32_t *a, uint32_t *b) {
+  uint32_t old = *a;
+  *a = *b;
+  *b = old;
+}
+
+uint32_t last(const uint32_t *all, size_t count) { return all[count - 1]; }
+```
+
+The Rattle side declares each one with a contract. From [tests/programs/assuming/numbers/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assuming/numbers/src/lib.rt), lines 8 to 22:
+
+```rust
+unsafe extern "C" {
+    #[total]
+    pub safe fn quotient(x: u32, y: u32) -> u32
+        requires { 0 < y }
+        ensures { result ≡ x / y };
+
+    #[total]
+    pub safe fn exchange(a: &mut u32, b: &mut u32)
+        ensures { (a.new ≡ b.old) × (b.new ≡ a.old) };
+
+    #[total]
+    safe fn last(all: &[u32]) -> u32
+        requires { 0 < length all.now }
+        ensures { result ≡ specs.last all.now };
+}
+```
+
+- `unsafe extern "C"` opens a block of C functions. Each is `unsafe` unless marked `safe`, and `#[total]` promises it returns and doesn't panic.
+- `quotient` has `requires { 0 < y }`, so every caller has to prove the divisor isn't zero. Its `ensures` says what the C code returns.
+- In `exchange`, `a.old` is the value before the call, `a.new` the value after, and `×` means "and". So the two values swap.
+- `last` asks for a slice that isn't empty. C gets a slice as an address and a length.
+
+The C file is built with Bazel's usual C rule, and the Rattle crate names it in `cc_deps`. From [tests/programs/assuming/numbers/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assuming/numbers/BUILD.bazel), lines 7 to 15:
+
+```python
+cc_library(
+    name = "numbers_c",
+    srcs = ["numbers.c"],
+)
+
+rattle_library(
+    name = "numbers",
+    cc_deps = [":numbers_c"],
+)
+```
+
+The `requires` really protects callers. One variant adds a call that divides by zero. From [tests/programs/assuming/variants.sh](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assuming/variants.sh), lines 28 and 29:
+
+```sh
+    edit $source 'exchange(&mut x, &mut y);' 'exchange(&mut x, &mut y); let _any = quotient(x, 0);'
+    fails assuming 'dividing by zero' '0 < y'
+```
+
+The build refuses it, naming `0 < y`. The C function doesn't check for zero, but the contract stops that call before the program exists.
+
+Here's the catch. Nothing checks those contracts against the C code. Each one becomes an **axiom**, a fact assumed without proof. The guide states the cost: calling a foreign function "takes its contract as an axiom, and no theorem covers the resulting executable. A program that foreign code calls into needs `proved = False`." In practice:
+
+- **One wrong contract breaks everything.** The threat model: "one false axiom voids every guarantee, including memory safety."
+- **The proofs stop at MIR**, the compiler's intermediate form of your program. You also trust "the linker, libc and everything else in the executable."
+- **The C code's own work is out of sight.** The ffi README: "An `io` clause says nothing of the system calls that foreign code makes." If a C engine writes your data file, no Rattle contract sees it.
+- **Callbacks end the proofs.** If the C library calls back into your Rattle code, the program needs `proved = False`, the build setting that skips proofs. The guide says "Rattle makes no guarantees for these builds, even for safe code."
+
+The build file has to list the axioms, and verifying the program prints each one, as [What Rattle Proves](/trust/) shows. The ffi README gives the steps for C code in general, but the repo doesn't wrap any database library, so there's no worked example of one.
+
+## What you'd build today
+
+If a Rattle program needs a database now, there are two realistic paths.
+
+| | Speak the protocol over TCP | Call a C library |
+|---|---|---|
+| What you write | A client for the wire protocol, in Rattle | An `extern "C"` block with a contract per function |
+| What the proofs cover | The whole executable, but nothing about the bytes it sends | Only down to MIR, and only if every contract is true |
+| What the contracts see | Which calls each module makes, if you add a limit | Rattle's own calls, not the library's |
+| Callbacks | Not an issue | The program gets no proofs |
+| The work | A whole client, with no library to start from | Contracts that nothing checks for you |
+
+The first keeps your guarantees whole, but you'd write a client from nothing. The second gets you a mature engine, but your guarantees rest on contracts for code you can't see into. For a small amount of data, files saved with the write, close and rename steps above are the part the repo shows best.
+
+## Where Rattle stands
+
+Rattle is a research preview. The top-level README says it's "Not maintained and not accepting contributions", and warns that it "is not security audited, so it should not be used for deployment or verification of untrusted or malicious code." The Rattle README adds that "Rattle only supports x86-64 Linux."
+
+:::note[A simple way to see it]
+Python hands you a finished database. Rattle hands you three parts: files, sockets and a door into C. Files and sockets keep your proofs whole. The door into C works, but the proofs stop at it.
+:::
+
+## Recap
+
+- Rattle has no database driver, and no package manager or registry to install one from.
+- The only SQLite in the repo is a Python demo on the x86 model, not Rattle code.
+- `replace` and `replace/durable` save a file in one step, and their variants refuse the orderings that lose data. Their contracts are about system calls, not what ends up on disk.
+- Sockets need an unconfined function. A module's limit says which calls it makes, not which bytes it sends.
+- Calling C turns each contract into an axiom. No theorem covers the executable, and a program that C calls into needs `proved = False`.
+
+Next up: [Rattle Limitations](/limitations/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "What does the Rattle repo give you for talking to PostgreSQL?",
+			options: ["A driver in the standard library", "Nothing ready-made: you would write the protocol over TCP yourself", "A package you install with Bazel"],
+			answerIndex: 1,
+		},
+		{
+			question: "In plain Rattle, which kind of function can use a socket?",
+			options: ["An unconfined function", "A total function", "Any function with an ensures clause"],
+			answerIndex: 0,
+		},
+		{
+			question: "What happens to the guarantees when a program calls a C function?",
+			options: ["The C code gets proved as well", "Nothing changes, since the call is marked safe", "Its contract becomes an axiom, and no theorem covers the executable"],
+			answerIndex: 2,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the section "What is missing", with the package manager, the library and foreign calls
+- [The std library's README](https://github.com/anthropics/rattle/blob/main/rattle/library/std/README.md): files under a claim, sockets, host look-ups and what isn't proved
+- [Calling C and Rust](https://github.com/anthropics/rattle/blob/main/rattle/compiler/backend/abi/ffi/README.md): declaring foreign functions, building with `cc_deps`, and verdicts with axioms
+- [The programs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/README.md): `replace`, `assuming` and the socket tests, with what each claim doesn't say
+- [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): the section "With foreign code", on axioms and what stays trusted

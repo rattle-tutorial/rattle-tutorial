@@ -5,9 +5,9 @@ description: "Rattle explained for C# developers: match, ownership, Option, Resu
 
 import Quiz from '../../components/Quiz.astro';
 
-This page is for you if you write C# and want to know what Rattle would feel like. Plenty will look familiar: static types, generics, pattern matching, lambdas and `async`. The new parts come from Rust, which Rattle follows closely: values with one owner, a type that says when a value may be missing, and errors returned as values. Then Rattle adds contracts that the build proves for every call. If you've seen .NET's old Code Contracts, the idea will ring a bell.
+C# developers will find plenty in Rattle that looks familiar: static types, generics, pattern matching, lambdas and `async`. The new parts come from Rust, which Rattle follows closely: values with one owner, a type that says when a value may be missing, and errors returned as values. Then Rattle adds contracts that the build proves for every call. If you've seen .NET's old Code Contracts, the idea will ring a bell.
 
-Be fair to both sides. C# and .NET are mature, run on Windows, Linux and macOS, and come with a huge set of libraries on NuGet. Rattle is a research preview that, in its README's words, "only supports x86-64 Linux". The top-level README even lists, as an open question, how to make it easy to adopt Rattle "from other language ecosystems, like JavaScript, the JVM, and .NET". The C# output on this page comes from the .NET 11 SDK, running each snippet as a file-based app with `dotnet run`.
+Keep the gap in mind, though. C# and .NET are mature, run on Windows, Linux and macOS, and come with a huge set of libraries on NuGet. Rattle is a research preview that only supports x86-64 Linux, and its README still lists adoption from .NET and other ecosystems as an open question. The C# output on this page comes from the .NET 11 SDK, running each snippet as a file-based app with `dotnet run`.
 
 ## The big picture
 
@@ -77,7 +77,7 @@ Output:
 1  Priya       92.7    97  A
 ```
 
-This file starts with `#![dialect(Rust)]`, which puts it in the Rust dialect. There, a float may be NaN, just as a C# `double` may. In plain Rattle, the guide says arithmetic on `f32` or `f64` needs a proof that "The result isn't NaN." [Rattle Rust Dialect](/rust-dialect/) covers the difference.
+This file starts with `#![dialect(Rust)]`, which puts it in the Rust dialect. There, a float may be NaN, just as a C# `double` may. In plain Rattle, arithmetic on `f32` or `f64` needs a proof that the result isn't NaN. [Rattle Rust Dialect](/rust-dialect/) covers the difference.
 
 ## The garbage collector becomes ownership
 
@@ -120,7 +120,7 @@ Output:
 Longest word: lighthouse
 ```
 
-In the guide's words, each value has a single owner, who can lend it "to many readers with `&` or to one writer with `&mut`". When the owner goes out of scope, the compiler drops the value. The closest thing in C# is `using`: "When control leaves the block of the using statement, the acquired IDisposable instance is disposed," says the [C# reference](https://learn.microsoft.com/dotnet/csharp/language-reference/statements/using). Plain Rattle goes further: a type you declare is linear by default, so each value has to be used up exactly once, and forgetting one is a compile error. `#[derive(Drop)]` gives you ordinary dropping back, as [Rattle Linear Types & Drop](/linear-types/) explains.
+In Rattle, as in Rust, each value has a single owner, who can lend it to many readers with `&` or to one writer with `&mut`. When the owner goes out of scope, the compiler drops the value. The closest thing in C# is `using`: "When control leaves the block of the using statement, the acquired IDisposable instance is disposed," says the [C# reference](https://learn.microsoft.com/dotnet/csharp/language-reference/statements/using). Plain Rattle goes further: a type you declare is linear by default, so each value has to be used up exactly once, and forgetting one is a compile error. `#[derive(Drop)]` gives you ordinary dropping back, as [Rattle Linear Types & Drop](/linear-types/) explains.
 
 ## Nullable reference types become `Option`
 
@@ -226,7 +226,7 @@ transfer failed: no account with id 7
 moved 0.05 from #2 to #1
 ```
 
-Rattle also has panics, and they aren't exceptions. The guide: "There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors." No `catch` stops one. See [Rattle Panics](/panics/).
+Rattle also has panics, and they aren't exceptions. A panic is the program giving up on the spot, for example on a bad index in the Rust dialect. Nothing unwinds: the process is killed with `SIGILL`, and no destructors (cleanup code) run. A signal is a message that Linux sends to a process, and `SIGILL`, short for "illegal instruction", ends it. No `catch` stops one. See [Rattle Panics](/panics/).
 
 ## `checked` arithmetic becomes a proof
 
@@ -317,7 +317,7 @@ abbrev pub larger : ℕ → ℕ → ℕ
 larger x y = cond (ltb x y) y x
 ```
 
-After the imports, `ℕ → ℕ → ℕ` says `larger` takes two natural numbers and returns one, and the last line says "if `x` is less than `y`, then `y`, otherwise `x`". The crate also has a short proof that `max` meets the clause, and AnTT checks it at every build. If the body picked the smaller number, as the C# one does, the goal would be false, no proof could check, and the build would fail, in the same way for every proved build. [Rattle Contracts](/contracts/) and [Rattle Proofs](/proofs/) go further.
+After the imports, `ℕ → ℕ → ℕ` says `larger` takes two natural numbers and returns one, and the last line says "if `x` is less than `y`, then `y`, otherwise `x`". The crate also has a short proof that `max` meets the clause, and AnTT checks it at every build. If the body picked the smaller number, as the C# one does, the goal would be false, no proof could check, and the build would fail. [Rattle Contracts](/contracts/) and [Rattle Proofs](/proofs/) go further.
 
 ## `lock` becomes a `Mutex`
 
@@ -362,7 +362,7 @@ fn add_often(count: &Mutex<u32>) {
 
 - `Mutex<u32>` holds the number, and you reach it through `count.lock()`, which returns a guard.
 - `*guard += 1` changes the number through the guard. `drop(guard)` releases the lock, the way leaving a `lock` block does.
-- `lock()` needs no `.unwrap()`. The std README says `lock` and `join` "return no `Result`, since a panic aborts".
+- `lock()` needs no `.unwrap()`. In Rattle, `lock` and `join` return no `Result`, since a panic aborts the process anyway.
 
 `main` runs it on two threads, in lines 35 to 38 of the same [main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/mutex/src/main.rs):
 
@@ -381,11 +381,11 @@ Output:
 200
 ```
 
-Neither C#'s `lock` nor this plain `Mutex` rules out deadlock. The guide: "A plain `Mutex` doesn't need any proofs, but it may deadlock." A `Mutex<T, Leveled>` gives each lock a level, and then you can prove there's no deadlock, but only when `main` is `#[total]`. [Rattle Threads & Locks](/threads/) shows how.
+Neither C#'s `lock` nor this plain `Mutex` rules out deadlock. A plain `Mutex` needs no proofs, but it may deadlock. A `Mutex<T, Leveled>` gives each lock a level, and then you can prove there's no deadlock, but only when `main` is `#[total]`. [Rattle Threads & Locks](/threads/) shows how.
 
 ## NuGet becomes Bazel
 
-There's no `dotnet add package`. The guide says Rattle has no "procedural macros, build scripts or a package manager", and the README says it "doesn't provide any package registry". Instead of a `.csproj`, each crate, Rattle's word for a project, has a `BUILD.bazel` file. From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
+There's no `dotnet add package`. Rattle has no package manager, no package registry and no build scripts. Instead of a `.csproj`, each crate, Rattle's word for a project, has a `BUILD.bazel` file. From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
 
 ```python
 load("@rattle//bazel:rules.bzl", "rattle_binary")
@@ -403,18 +403,18 @@ rattle_binary(
 - **The borrow checker.** After years with a garbage collector, deciding who owns each value takes practice.
 - **Linear types.** Every value you declare must be used up, unless its type derives `Drop`.
 - **AnTT.** Contracts use a new notation, with `≡` for "equals" and functions called without parentheses.
-- **Proofs.** For most safe code, the compiler leaves you a list of goals, and a default tactic can try them. Raw pointers need a handwritten proof, which the guide calls "much more work".
+- **Proofs.** For most safe code, the compiler leaves you a list of goals, and a default tactic, an automatic proof search, can try them. Raw pointers need a handwritten proof, which the guide calls "much more work".
 - **A small world.** No package manager, an incomplete standard library, x86-64 Linux only, and a compiler that takes "four to six hours" to build from source.
 
 ## What you get in return
 
-The threat model is precise. Assuming that the trusted base is correct, every run of a verified executable:
+The threat model lists what a verified build gives you. It starts from one assumption: the **trusted base** is correct. That's the set of parts nobody proved, such as the compiler's front end, AnTT and a model of x86 and Linux. Given that, every run of a verified executable:
 
 - has no undefined behavior, for any input and any thread schedule;
 - meets `main`'s contract, including never panicking if the contract says so;
 - terminates if `main` is total, no thread is starved, and Linux answers the runtime's calls.
 
-So the buggy `Max` above can't get through a proved build with a contract that says otherwise, and a `requires` is checked at every call site, whatever the configuration. You can skip proofs with `proved = False` while you iterate, but the guide is clear that "Rattle makes no guarantees for these builds". The limits are real, too. The trusted base includes the compiler's front end, AnTT and a model of x86 and Linux. A verified program "can still abort by running out of stack or heap". See [Rattle Limitations](/limitations/).
+So a `max` with the C# bug in it couldn't pass a proved build, because its contract would be false. A `requires` is checked at every call site too, whatever the configuration. You can skip proofs with `proved = False` while you iterate, but "Rattle makes no guarantees for these builds". The limits are real, too. Everything rests on the trusted base, and a verified program "can still abort by running out of stack or heap". See [Rattle Limitations](/limitations/).
 
 :::note[A simple way to see it]
 You can ignore a nullable warning, and `Debug.Assert` and Code Contracts depend on how you build. Rattle's contracts are checked by every proved build, the same way each time.
@@ -440,7 +440,7 @@ Next up: [Rattle Get Started](/get-started/).
 			answerIndex: 2,
 		},
 		{
-			question: "What is the closest Rattle match for a C# string? that may be null?",
+			question: "Which Rattle type is the closest match for a C# nullable string?",
 			options: ["Option of String", "A String with a warning", "A Result of String"],
 			answerIndex: 0,
 		},

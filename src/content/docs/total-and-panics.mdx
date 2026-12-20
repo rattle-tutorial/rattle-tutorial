@@ -5,7 +5,9 @@ description: "What #[total], #[never_panics], #[unconfined] and #[partial] promi
 
 import Quiz from '../../components/Quiz.astro';
 
-A function's clauses say what it returns. Its **marks** answer a different question: will it return at all? Think of a delivery note on a parcel. It tells you what's in the box, but only once the box arrives. An `ensures` works the same way: it only has to hold if the function returns. Marks are the promise that the box arrives, with no panic on the way and no loop that runs forever. They also say whether the function may do IO. This page covers each mark, compares two tiny programs that differ by one mark, and ends with what the marks on `main` claim about a whole program.
+Here's a puzzle. A program promises to exit with status 7, never does, and still proves. How? An `ensures` only has to hold if the function returns, so a function that never returns can promise anything. That's why a function's clauses aren't the whole story. Its **marks** answer a different question: will it return at all?
+
+A delivery note on a parcel is a fair picture. It lists what's in the box, but it's no promise that the box arrives. Marks are that promise, with no panic on the way and no loop that runs forever. They also say whether the function may do IO.
 
 ## The marks at a glance
 
@@ -53,7 +55,7 @@ for program; do
 done
 ```
 
-It keeps only what the program writes to standard error, and expects exit status 132 and the exact text `panicked: there is no seven`.
+It keeps only what the program writes to standard error, and expects exit status 132 and the exact text `panicked: there is no seven`. Why 132? That's ordinary Linux behavior, not something special to Rattle: when a signal kills a process, the shell reports its exit status as 128 plus the signal's number, and `SIGILL` is signal 4.
 
 Now the program next to it, from [tests/programs/reports/never/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/reports/never/src/main.rt):
 
@@ -104,16 +106,18 @@ Read them side by side, one field at a time.
 - `ensures` in both: if the program gets that far, its exit status is 7.
 - `may_panic` is `true` for the first and `false` for the second.
 - `total` is `none` for the first, so it claims nothing about ending. The second claims that it ends, under what the file calls `usual_assumptions`.
+- `detaches` is `true` for the first and `false` for the second. A claim that doesn't detach also says that every thread returns. The [guarantees README](https://github.com/anthropics/rattle/blob/main/rattle/logic/guarantees/README.md) notes that the compiler claims `detaches` only of a partial `main`, one with no promise to end, whose claim says nothing about its threads anyway.
+- `limit = none` in both: neither claim has a limit. A limit would say which system calls a run may request, and whether it may abort for lack of heap.
 
-The first claim is also wrapped in `apart_from_reports`. That fits the README's note that in `reports`, "a panic prints, under a claim of no IO." The docs don't explain `detaches` and `limit` in detail, so this lesson leaves them alone.
+The first claim is also wrapped in `apart_from_reports`. That fits the programs README's note that in `reports`, "a panic prints, under a claim of no IO."
 
 ## What #[total] really promises
 
 `#[total]` is the strongest mark, and it comes with some fine print.
 
 - **Ending assumes a fair run.** A claim to end only covers runs in which no thread is starved.
-- **No IO.** A system call may block, so total code does no IO. The reference names one exception: a foreign function whose axiom says that it returns.
-- **Loops need a measure.** In a `#[total]` function, each loop except a `for` needs a **measure**, a number that goes down on every turn, and a recursive function needs a size. See [Rattle Loop Invariants](/loops/).
+- **No IO.** A system call may block, so total code does no IO. The reference names one exception: a foreign function, one written in another language such as C, whose axiom says that it returns. An axiom is a fact taken without proof.
+- **Loops need a measure.** In a `#[total]` function, each loop except a `for` needs a **measure**, a number that goes down on every turn. A recursive function needs the same thing for its calls, which Rattle calls its **size**: a number that gets smaller on each recursive call. See [Rattle Loop Invariants](/loops/).
 - **For an `async fn`, it's about polls.** The reference says it "means that each poll returns, and not that the future finishes."
 - **The stack is never covered.** No contract rules out running out of stack.
 
@@ -134,7 +138,7 @@ fn through_a_dyn(log: Log) {
 }
 ```
 
-The doc comment gives the reason. The call goes through a `dyn`, and the `repay` method behind it is itself marked `#[partial]` in this file. The reference adds that `#[partial]` cancels `#![total]` "even on `main`, or on a type for its derives".
+The doc comment gives the reason. The call goes through a `dyn`, and the `repay` method behind it is itself marked `#[partial]` in this file. `#[partial]` works on `main` too. You can also put it on a type, and then it cancels the crate's `#![total]` for the methods that the type's derives write.
 
 Two more defaults are worth knowing. `#![total(derives)]` covers the standard derives, constants and closures in statics, but leaves out every function whose body you or a macro wrote. And crates in the Rust dialect generally default to `#[unconfined]`, so they can do IO anywhere.
 
@@ -177,7 +181,9 @@ pub fn count_from_zero() -> u32
 ```
 
 - It never panics, and it returns 200.
-- It finishes if `2 < this-call.lock_limit`. The **lock limit** bounds what a total call may wait for. The `std` README explains the 2: destructors may take a lock at level 0, so a total `spawn` or `join` needs a lock limit above 2.
+- It finishes if `2 < this-call.lock_limit`. `this-call` is the current call, as in [Rattle Contract Notation](/contract-notation/), and its **lock limit** is a number that everything a total call may wait for has to stay below.
+
+What counts as "waiting for" something has a number too. A mutex that can rule out deadlocks gets a **level**, a number, and code has to take such locks from the highest level to the lowest. The core README says how each thing counts against the limit: the heap counts as 0, a mutex as its level plus 1, and a `JoinHandle` as its level. The `std` README then gives the rule behind the 2: destructors may take a mutex at level 0, so a total `spawn` or `join` needs a lock limit above 2. The docs state that rule without working through the sum, so take it as given. [Rattle Threads & Locks](/threads/) covers levels properly.
 
 `main` can't have either clause, but a total `main` can still call this function. The contract reference says `main`'s lock limit is 2^32, unless the crate's specs set another.
 

@@ -5,7 +5,7 @@ description: "Learn to read the AnTT inside Rattle contracts: ≡, ×, ⊎ and �
 
 import Quiz from '../../components/Quiz.astro';
 
-The text inside a contract's braces is AnTT, and the first time you see `≡`, `×` and `λ` together it looks like a wall of math. It's less scary than it looks. A clause works like a line in a math textbook: it states a fact about some values, and nothing ever runs it. Once you know about a dozen symbols and three forms, you can read most of the clauses in the repository. This page teaches them one at a time, each with a real clause.
+The text inside a contract's braces is AnTT, and the first time you see `≡`, `×` and `λ` together it looks like a wall of math. It's less scary than it looks. A clause works like a line in a math textbook: it states a fact about some values, and nothing ever runs it. Once you know about a dozen symbols and three forms (calls without parentheses, `λ` and `elim`), you can read most of the clauses in the repository. Each section below takes one of them and shows it in a real clause.
 
 ## Values, not memory
 
@@ -47,7 +47,7 @@ abbrev pub IsShareOf : Names → Contribution → Type 0
 IsShareOf names it = (it.name ≡ names.0) ⊎ (it.name ≡ names.1)
 ```
 
-`Names` is defined in the same file as `ℕ × ℕ`, a pair of numbers. `names.0` and `names.1` are its two parts, just as `.0` and `.1` work on a tuple in Rust. `it.name` reads a field. So `IsShareOf names it` says: the name on `it` is one of the two names. Its result type, `Type 0`, marks it as a statement rather than a value, which [Rattle Specs](/specs/) explains.
+The first line is the definition's signature: `abbrev pub` starts a definition that clauses may use (the [Rattle Specs](/specs/) lesson explains both words), and `Contribution` is a record type from the same file. `Names` is defined in that file too, as `ℕ × ℕ`, a pair of numbers. `names.0` and `names.1` are its two parts, just as `.0` and `.1` work on a tuple in Rust. `it.name` reads a field. So `IsShareOf names it` says: the name on `it` is one of the two names. Its result type, `Type 0`, marks it as a statement rather than a value, which [Rattle Specs](/specs/) explains.
 
 ## Implies: →
 
@@ -78,7 +78,7 @@ pub fn wait(forever: bool)
 }
 ```
 
-`panics_only_if { K }` says "if it panics, then `K` holds". With `K` as `⊥`, which never holds, the function never panics. `total_if` says when it's sure to finish: here, when `forever` is `false`. Both clauses are covered in [Rattle Total & Never Panics](/total-and-panics/). On the other side, a clause that's just `⊤` asks for nothing, and the derivation README says such a clause leaves no goal. You'll see `always io { ⊤ }` in tests that do IO.
+`panics_only_if { K }` says "if it panics, then `K` holds". With `K` as `⊥`, which never holds, the function never panics. `total_if` says when it's sure to finish: here, when `forever` is `false`. Both clauses are covered in [Rattle Total & Never Panics](/total-and-panics/). On the other side, a clause that's just `⊤` asks for nothing, and the derivation README says such a clause leaves no goal. You'll see `always io { ⊤ }` in tests that do IO. `always io` is a clause about system calls, which [Rattle IO Contracts](/io-contracts/) covers, and with `⊤` inside it allows any IO.
 
 ## Lists: [ ], ++ and ∷
 
@@ -105,8 +105,6 @@ pub fn push(&mut self, value: T)
 | `[ a, b ]` | a list | `[ 77, 79, 68, 69 ]` |
 | `∷` | put an item in front of a list | `byte ∷ _` |
 | `.0`, `.1` | the parts of a pair | `names.0` |
-
-The guide itself gives the first four: `≡` for equality, `×` for "and", `⊎` for "or" and `→` for "implies".
 
 ## Spaces and grouping
 
@@ -143,7 +141,7 @@ fn main() -> u8
 
 The program exits with the first byte of the environment variable `MODE`. Read the `ensures` from the inside out.
 
-- `this-call.inputs.environment` is the program's environment. Only `main`'s clauses can name `this-call.inputs`.
+- `this-call` stands for the current call of the function. A clause reads facts about the call through it, such as `this-call.lock_limit`, which you'll meet with threads. In `main`, `this-call.inputs` is what the program was started with, so `this-call.inputs.environment` is its environment. Only `main`'s clauses can name `this-call.inputs`.
 - `specs.mode` is applied to it.
 - `specs.first_byte` is applied to that answer.
 
@@ -159,7 +157,7 @@ first_byte (Some (byte ∷ _)) = byte
 first_byte _ = 0
 ```
 
-- `mode` takes the environment, a list of byte strings, and maybe returns one byte string. `[ 77, 79, 68, 69 ]` is the name it looks for, as bytes: they spell `MODE`. `first_value` comes from `std`'s specs.
+- `mode` takes the environment, a list of byte strings, and maybe returns one byte string. `[ 77, 79, 68, 69 ]` is the name it looks for, as bytes: they spell `MODE`. `first_value` comes from `std`'s specs. Notice that `mode` names no parameter before the `=`. Its signature says it takes the environment, so `first_value [ 77, 79, 68, 69 ]` must already be a function that waits for one.
 - `first_byte` is written in two lines, like the arms of a `match`. `Some (byte ∷ _)` matches a value with at least one byte and calls that byte `byte`. `_` matches anything, so every other case gives 0.
 
 That's the code's behavior said as math: no variable, or an empty one, gives 0, and anything else gives its first byte. The test's `BUILD.bazel` sets `MODE` to `"fast"` and expects exit status 102, which is the byte for `f`.
@@ -190,7 +188,7 @@ This `λ` takes two parameters, the struct's two fields, and builds a pair from 
     ghost value = { λ pair. specs.larger (T-Score.value pair.0) (T-Score.value pair.1) };
 ```
 
-`pair.0` and `pair.1` pick the two halves. `T-Score.value` is the `value` member of the bound `T: Score`: a clause calls the members of a bound `T: Shape` by the name `T-Shape`. So a pair's score is the larger of its two halves' scores.
+`pair.0` and `pair.1` pick the two halves. Don't worry about `T-Score.value` yet: it's how a clause names something that the trait `Score` promises about `T`, and [Rattle Invariants & Models](/invariants-and-models/) shows the trait. The `λ` itself is the part to read: a pair's score is the larger of its two halves' scores.
 
 ## elim: a match inside a formula
 
@@ -216,7 +214,7 @@ Besides `specs`, `types`, `result` and the parameters, a clause gets the **prelu
 - **Your own items don't count.** A clause can't name the crate's own functions or types. The contract reference spells it out: "`max` and `Option` are the prelude's even if the crate defines them."
 - **Local names win.** A parameter, field or variable with the same name as a prelude item hides it in that clause. Rename yours, or export the item from `specs/`.
 
-For anything else, import it with a `ghost { ... };` block. Each holds one AnTT import with a whole path, and serves the whole file, module, trait or impl it sits in. These two lines are from the contract reference, [compiler/proving/statements/README.md](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md):
+For anything else, import it with a `ghost { ... };` block. The word `ghost` marks things that exist only for proofs and clauses, never in the running program: you'll meet ghost parameters, ghost fields and ghost members too. Each block holds one AnTT import with a whole path, and serves the whole file, module, trait or impl it sits in. These two lines are from the contract reference, [compiler/proving/statements/README.md](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md):
 
 ```rust
 ghost { from Rattle.app.specs.Sizes use IsSmall, limit as bound, ◌≈◌ };
@@ -226,7 +224,7 @@ ghost { use Rattle.core.specs.Traits.Cmp as cmp };
 `from` brings in items, and `use` brings in a whole module, here under the short name `cmp`. The `◌` in `◌≈◌` marks where an operator's operands go. To write just `larger` instead of `specs.larger`, the reference's tip is to add `ghost { from Rattle.CRATE.specs use larger };` to the file, with your crate's name in place of `CRATE`.
 
 :::tip[Two small traps]
-AnTT reserves some words, so a parameter called `data`, `record` or `open` has to be written between marks in a clause, as `«data»`. And the `ℕ` a clause sees is `Prim.Native.Nat`'s. The reference warns that the `ℕ` and `length` that AnTT's primer uses don't fit a clause, and the specs in the repository bring in `ℕ` with `from Prim.Native.Nat use ℕ`.
+AnTT reserves some words, so a parameter called `data`, `record` or `open` has to be written between marks in a clause, as `«data»`. And AnTT has more than one `ℕ`. Clauses use the one from `Prim.Native.Nat`. The primer's examples use another, which the reference says doesn't fit a clause, so a spec file imports the right one with `from Prim.Native.Nat use ℕ`.
 :::
 
 ## Recap

@@ -5,9 +5,20 @@ description: "What a Rattle contract is, how requires and ensures split the work
 
 import Quiz from '../../components/Quiz.astro';
 
-A contract is the part of a Rattle function that says what it needs and what it gives back. Think of the label on a phone charger: input 100 to 240 volts, output 5 volts. If you plug it into the wrong socket, that's on you. If the output is wrong, that's on the maker. A contract splits the work the same way, with one big difference: Rattle doesn't take the label on trust. The compiler turns every contract into **goals**, facts that somebody has to prove, and the build fails until each goal has a proof.
+A contract is the part of a Rattle function that says what it needs and what it gives back. A phone charger's label does the same job: input 100 to 240 volts, output 5 volts. If you plug it into the wrong socket, that's on you. If the output is wrong, that's on the maker. A contract splits the work the same way, with one big difference: Rattle doesn't take the label on trust. The compiler turns every contract into **goals**, facts that somebody has to prove, and the build fails until each goal has a proof.
 
-This page covers the two clauses you'll write most, `requires` and `ensures`, what a function promises when it has no contract at all, and who proves which part.
+You'll write two clauses far more than any other, `requires` and `ensures`. Before you meet them, it helps to see what a function promises with no contract at all.
+
+:::note[The documents these lessons quote]
+The Contracts and Proofs lessons lean on a handful of official files. Here's what each one is, so a name like "the derivation README" means something when you see it.
+
+- **The guide**, [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the official short tour of Rattle.
+- **The reference**, [docs/REFERENCE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the detailed rules and edge cases.
+- **The contract reference**, [compiler/proving/statements/README.md](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): every rule about clauses, the names they see and the prelude.
+- **The derivation README**, [compiler/proving/derivation/README.md](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): how the compiler names goals and what each goal knows.
+- **The programs README**, [tests/programs/README.md](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/README.md): what each verified test program claims, and which edits must make it fail.
+- **The primer**, [antt/docs/primer.md](https://github.com/anthropics/rattle/blob/main/antt/docs/primer.md): the tutorial for AnTT, the proof language.
+:::
 
 ## A function before it has a contract
 
@@ -81,12 +92,12 @@ A clause can't call your Rattle functions. The compiler gives it these names ins
 A function with no clauses and no marks still promises something. The guide's table sums it up: it has no undefined behavior and does no IO except through its arguments or a static, "but it may panic or never return."
 
 - **No undefined behavior.** Rattle asks for a proof wherever the type system can't show that code is safe, so even a function with no clauses gets goals. For example, plain Rattle doesn't check for overflow at run time, so each `a + b` creates a goal that it doesn't overflow. See [Rattle Operators](/operators/).
-- **No IO of its own.** It can't print or open a file by itself. It may still do IO through something it's handed, such as a function pointer, or something it finds in a static. The code that made that pointer needs the permission instead.
+- **No IO of its own.** It can't print or open a file by itself. It may still do IO through something it's handed, such as a function pointer, or through something it finds in a static.
 - **It may panic or never return.** Nothing is promised about finishing, or about the value it returns.
 
 That last point is why you write contracts. Safety comes with every proved build. Correctness is the part you have to ask for.
 
-There's one exception to the "no IO" rule. If a crate's root is a `.rs` file, or has `#![dialect(Rust)]` and a `main` with no clause, then any function there with no clause about IO is **unconfined**: it may do any IO. That's how ordinary Rust code can print from anywhere, as the first programs do.
+There's one exception to the "no IO" rule. If a crate's root is a `.rs` file, or has `#![dialect(Rust)]` and a `main` with no clause, then any function there with no clause about IO is **unconfined**: it may do any IO. The reference calls such a crate an **unconfined crate**, so you'll see the word used for both the crate and its functions. That's how ordinary Rust code can print from anywhere, as the first programs do.
 
 ## requires: what the caller must prove
 
@@ -130,7 +141,7 @@ pub fn root(a: f64, b: f64, c: f64) -> Option<f64>
 ```
 
 - The doc comment gives the reason for the bounds. Every operation on a plain `f64` must be proved not to give a NaN, and huge inputs could make a product infinite.
-- The first `requires` asks that all three coefficients are moderate in size. `×` means "and". For the sibling program `solve`, the programs README puts the same limits in numbers: coefficients "up to 2^500 and with `a` not 0".
+- The first `requires` asks that all three coefficients are moderate in size. `×` means "and". How moderate? For the sibling program `solve`, the programs README gives the numbers: coefficients "up to 2^500 and with `a` not 0".
 - The second `requires` asks that `a` isn't zero.
 - The two `ensures` are named `value` and `not_nan`: the result is the spec's root, and it holds no NaN.
 
@@ -185,12 +196,16 @@ pub fn small() -> u8
 }
 ```
 
-`ghost limit: { ℕ }` is a **ghost parameter**: a parameter that only clauses see, so the body can't use it. The caller's `proofs/Invariants.antt` picks its value. For `small`, that's 5. From [tests/programs/by_hand/clauses/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/clauses/proofs/Invariants.antt):
+`ghost limit: { ℕ }` is a **ghost parameter**: a parameter that only clauses see, so the body can't use it. The caller's `proofs/Invariants.antt` picks its value. For `small`, that's 5.
+
+The next two snippets are AnTT proof files. You'll learn to read them properly in [Rattle Proofs](/proofs/), so for now just look for the parts named in the text. `{𝓁}` is a technical parameter that every such answer carries, and you can skip it. From [tests/programs/by_hand/clauses/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/clauses/proofs/Invariants.antt):
 
 ```text
 abbrev pub small {𝓁} : small-given {𝓁}
 small = record { below-ghosts = record { limit = 5 } }
 ```
+
+Read the second line from the inside out. `record { limit = 5 }` sets the ghost parameter `limit` to 5, and `below-ghosts` says it's for the call to `below`.
 
 Now `small` has to prove `below`'s `requires`: that `low < 5`. It can't run `halves` to find out what `low` is. All it has is `halves`'s contract. Here's the proof, from [tests/programs/by_hand/clauses/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/clauses/proofs/Lib.antt):
 
@@ -232,7 +247,7 @@ Don't try to read all of it yet. Look for two things. The goal for the `ensures`
 
 The proof never opens the bodies of `Box::new` or `Pair::new`. It only uses their contracts. The comment at the top of this crate says the whole program works that way: it proves that a cycle of calls through three crates ends, and what it returns, "from the others' contracts alone."
 
-That makes a contract a promise other crates build on. The programs README lists an edit to `separate` that must fail: `b`'s old proof, after `a` weakens a contract. Change a promise, and every proof that leaned on it has to be checked again.
+That makes a contract a promise other crates build on. The repo even tests this. Among the edits to `separate` that the programs README says must fail is one where `a` weakens a contract: `b`'s old proof must then stop checking. Change a promise, and every proof that leaned on it has to be checked again.
 
 :::caution[What a contract never covers]
 The guide says "a contract never rules out running out of stack", and only a special limit rules out running out of heap. A generic function's contract assumes that the trait methods it calls behave. The reference warns that "the syntax in this section is still changing". And a build with `proved = False` skips its proofs and its dependencies' proofs, and then Rattle makes no guarantees at all.

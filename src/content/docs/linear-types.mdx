@@ -5,7 +5,9 @@ description: "Why Rattle values must be used up by default, what derive(Drop) an
 
 import Quiz from '../../components/Quiz.astro';
 
-In Rust you can let almost any value fall out of scope, and the compiler cleans it up for you. Rattle starts from the other end. A type you declare is **linear** unless you say otherwise: each value has to be used up exactly once, and just forgetting about it is a compile error. Think of a linear value as a ticket that has to be handed in exactly once. You can't photocopy it, and you can't drop it in the bin. This page covers the three kinds of types, how to get Rust's usual behavior back, and how to use up a value on purpose.
+In Rust you can let almost any value fall out of scope, and the compiler cleans it up for you. Rattle starts from the other end. A type you declare is **linear** unless you say otherwise: each value has to be used up exactly once, and just forgetting about it is a compile error.
+
+A linear value is like a ticket that has to be handed in exactly once. You can't photocopy it, and you can't drop it in the bin. That sounds strict, and it is, but it's also what lets a proof count on a value never going missing. Getting Rust's usual behavior back takes one derive.
 
 ## Three kinds of types
 
@@ -62,7 +64,7 @@ From [tests/programs/linear/emptied/src/main.rt](https://github.com/anthropics/r
 - `Some(Ticket(number))` names the ticket's only field. So the ticket is used up, and what's left is `number`, a plain `u8`.
 - `None` holds no ticket, so there's nothing to use up in that arm.
 
-The reference adds one rule here: a `match` uses up a linear enum "only if each arm takes its linear fields". That includes an arm that panics, so it suggests writing `Some(_rest) => unreachable!()` for such an arm. And since a `for` loop drops its iterator, take linear items out with `while let` instead.
+The reference adds one rule here: a `match` uses up a linear enum "only if each arm takes its linear fields". That includes an arm that panics, so it suggests writing `Some(_rest) => unreachable!()` for such an arm. The name matters. A plain `_` would drop the field, and a linear field can't be dropped, while `_rest` binds it, which counts as taking it. And since a `for` loop drops its iterator, take linear items out with `while let` instead.
 
 Here's how that program's `main` starts:
 
@@ -265,7 +267,7 @@ From [tests/programs/owner/app/src/main.rt](https://github.com/anthropics/rattle
 
 The program's `main` returns its result only if the counter reads exactly 1 at the end, so a missing or doubled drop would change the exit status.
 
-A destructor can also have no body. Then it only drops the fields:
+A destructor can also have no body. Then its code only drops the fields:
 
 ```rust
 /// With no spec, its drop may do anything.
@@ -278,7 +280,7 @@ impl Drop for Noisy {
 
 From [tests/programs/allowing/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/allowing/src/main.rt), lines 34 to 39.
 
-The reference says to use `fn drop(&mut self);` in place of the derive "when a drop needs its own bounds or contract." The comment above shows the flip side: with no spec, callers can't assume anything about what this drop does.
+The reference says to use `fn drop(&mut self);` in place of the derive "when a drop needs its own bounds or contract." So why does the comment say this drop "may do anything"? It's talking about the contract, not the code. A **spec** here means a `spec { ... }` clause, the full form of a contract that the other clauses are shorthand for. Other functions in the same file use one to limit what a call may do. This drop has none, so as far as any caller's proof knows, it could do anything, even though its code only drops the fields. One more effect of writing it out: the type then counts as having a destructor, so it can't be `Copy`.
 
 :::note[Destructors and panics]
 A panic in Rattle doesn't unwind, so no destructor runs on the way out. If something has to be cleaned up, make sure it happens on the normal path. [Rattle Panics](/panics/) has the details.
@@ -286,7 +288,7 @@ A panic in Rattle doesn't unwind, so no destructor runs on the way out. If somet
 
 ## Linear isn't leak-proof
 
-Linearity stops you losing a value by accident, but it isn't a promise against leaks. The guide notes that "safe code can still leave a value in a static or an `Rc` cycle", and the reference adds a `Slot` to that list.
+Linearity stops you losing a value by accident, but it isn't a promise against leaks. The guide notes that "safe code can still leave a value in a static or an `Rc` cycle", and the reference adds a `Slot` to that list. A `Slot` is std's room for one value, and it never drops what it holds.
 
 ## What changes for a Rust programmer
 

@@ -5,7 +5,7 @@ description: "A walk through Rattle's word_frequency example: cleaning words, co
 
 import Quiz from '../../components/Quiz.astro';
 
-`word_frequency` reads a three-sentence paragraph about rain, a road and a lighthouse keeper, and counts its words. It prints how many words and sentences there are, the average word length and the longest word. Then it lists the five most common words, each with a bar of `#` signs, and finally the words that appear only once. It's one of the [first programs](/first-programs/), and it has a special place in the docs: Rattle's guide picks one of its functions as the example of ordinary Rust that gets proved safe with no extra work.
+`word_frequency` reads a four-sentence paragraph about rain, a road and a lighthouse keeper, and counts its words. It prints how many words and sentences there are, the average word length and the longest word. Then it lists the five most common words, each with a bar of `#` signs, and finally the words that appear only once. It's one of the [first programs](/first-programs/), and it has a special place in the docs: Rattle's guide picks one of its functions as the example of ordinary Rust that gets proved safe with no extra work.
 
 ## What it prints
 
@@ -171,7 +171,12 @@ The division deserves a second look. In plain Rattle, arithmetic on floats needs
     }
 ```
 
-`sort_by` takes a closure that compares two entries. The closure returns an `Ordering`: `Less`, `Equal` or `Greater`, which tells the sort whether `a` belongs before `b`, beside it or after it. `cmp` produces one of those. `b.count.cmp(&a.count)` has `b` first, which flips the usual order and sorts from the highest count down. `then_with` only runs its closure when the first comparison says `Equal`, so for two words with the same count it falls back to `a.word.cmp(&b.word)`, which is alphabetical order.
+`sort_by` takes a closure that compares two entries, `a` and `b`. Take it in steps:
+
+- The closure returns an `Ordering`: `Less`, `Equal` or `Greater`. That tells the sort whether `a` belongs before `b`, beside it or after it.
+- `cmp` is the method that produces an `Ordering`.
+- `b.count.cmp(&a.count)` has `b` first. That flips the usual order, so the sort goes from the highest count down.
+- `then_with` only runs its closure when the first comparison says `Equal`. So for two words with the same count, it falls back to `a.word.cmp(&b.word)`, which is alphabetical order.
 
 That tie-break decides the top five. `the` has 7 and `was` has 4. Then five words have 2 each: `and`, `fell`, `on`, `rain` and `road`. In alphabetical order, `and`, `fell` and `on` come first, so they take places 3 to 5, and `rain` and `road` just miss out.
 
@@ -199,7 +204,7 @@ This keeps the entries with a count of 1, and `as_str()` borrows each word as a 
 
 ## What Rattle proves here
 
-Like every first program, this one gets a verdict with no contract and no proof by hand. That verdict says the program is safe: no undefined behavior, for any input. The first programs' README is direct about the rest: "it may panic, run forever or print anything."
+Like every first program, this one gets a verdict with no contract and no proof by hand. That verdict says the program is safe: no undefined behavior, for any input. Beyond that, as the first programs' README puts it, "it may panic, run forever or print anything."
 
 So nothing proves that there are 31 words, that the sort is right or that `normalize` really drops punctuation. The expected output is your evidence for those. It's a record of what the program should print, not a proof. If you wanted the build to promise, say, that `count_words` counts every word exactly once, you'd move it to plain Rattle and write a contract, which the [contracts lessons](/contracts/) cover.
 
@@ -218,8 +223,8 @@ Next up: [Example: Grades](/example-grades/).
 <Quiz
 	questions={[
 		{
-			question: "What does normalize do to the word The,?",
-			options: ["Returns it unchanged", "Drops the comma and lowercases it to the", "Splits it into two words"],
+			question: "What does normalize turn the piece of text roof, (with its comma) into?",
+			options: ["It returns it unchanged", "It drops the comma, leaving roof", "It splits it into two words"],
 			answerIndex: 1,
 		},
 		{

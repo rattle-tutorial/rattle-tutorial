@@ -7,7 +7,7 @@ import Quiz from '../../components/Quiz.astro';
 
 A verdict is a bit like a building's safety certificate. It's worth a lot, but it's only as good as three things: the inspector who checked, the building code they checked against, and the plans they were handed. In Rattle those are AnTT, the definitions of what programs mean, and the MIR that the compiler's front end made from your source.
 
-"Verified" is a big word, so it pays to know exactly what it covers. This page lays out what a verified build gives you, what you're trusting, and what you still have to read yourself.
+"Verified" is a big word, so it pays to know exactly what it covers: what a verified build gives you, what you're trusting, and what you still have to read yourself.
 
 ## Start small: a program with no contract
 
@@ -104,7 +104,7 @@ The top-level README explains the first row: "Because the surface language does 
 
 From the threat model's list:
 
-- **AnTT**: its kernel, elaborator and cache. "Its kernel and elaborator are new, and no person has read the kernel line by line."
+- **AnTT**: its kernel, elaborator and cache. The kernel is the small core that checks each proof, and the elaborator turns the AnTT you write into the form the kernel checks. "Its kernel and elaborator are new, and no person has read the kernel line by line."
 - **The definitions**: MIR's semantics, the program logic, the statements of the theorems, and the standard library's contracts. Those library contracts are what rule out heap overflows, reading memory after it's been given back, and giving the same memory back twice.
 - **The machine model**: its Lean version is tested, often on an emulated processor, but not proven to match real systems.
 - **The `rattle` executable**: the backend's source is verified, but the binary you run isn't, since it statically links AnTT and musl. You can recheck the backend's proofs with AnTT alone.
@@ -114,7 +114,7 @@ The proofs also assume an x86-64-v3 processor that the model covers, and a kerne
 
 ## Axioms
 
-An **axiom** is a fact that's assumed without proof. Proofs can't use any by default. If you need classical math, the guide shows how to allow excluded middle (every statement is either true or false) and choice:
+An **axiom** is a fact that's assumed without proof. Proofs can't use any by default. If you need classical math, the guide shows how to allow excluded middle (every statement is either true or false) and the axiom of choice, another standard rule of classical math:
 
 ```python
 rattle_library(name = "shapes", axioms = ["Prim.Axiom.lem", "Prim.Axiom.ac"])
@@ -138,7 +138,7 @@ Calling C changes the deal. The [limitations page](/limitations/) shows a progra
 
 From [tests/programs/assuming/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assuming/BUILD.bazel), lines 11 to 15.
 
-Each entry names foreign functions whose contracts the program may assume: `swap_bytes`, everything in the program's `text` module, and the crate `numbers`. The programs README says this program must not prove with "An import that the build doesn't list, even a dependency's." So nothing foreign slips in unnamed.
+Each entry names foreign functions whose contracts the program may assume: `swap_bytes`, everything in the program's `text` module, and the crate `numbers`. The repo tests this. Among the edits to this program that the programs README says must fail is "An import that the build doesn't list, even a dependency's." So nothing foreign slips in unnamed.
 
 The price is high, though. "Each foreign function's contract becomes an axiom, and one false axiom voids every guarantee, including memory safety." Such programs are only verified down to MIR, so you also trust "the backend's handling of them, the linker, libc and everything else in the executable." The verdict prints these axioms and writes them to `NAME.verdict.axioms`. Read them carefully: the threat model warns that "a clause can assume more than it appears to."
 

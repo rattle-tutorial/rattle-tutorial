@@ -5,7 +5,7 @@ description: "How Rattle handles threads: a plain Mutex that may deadlock, Mutex
 
 import Quiz from '../../components/Quiz.astro';
 
-Threads in Rattle look like Rust's: you start them, you join them, you lock a `Mutex`. What's different is how much the compiler can promise. A plain mutex works with no proofs at all, but it can deadlock. A mutex with a **level** asks for a bit of proof work, and in return Rattle can show that your program never deadlocks. The idea behind levels is an old one. Picture a building where everyone collects keys from the top floor down. If everybody follows that order, nobody can end up holding a key that somebody else needs while waiting for a key that person holds. This page walks through both kinds of mutex, then covers joining threads and atomics.
+Threads in Rattle look like Rust's: you start them, you join them, you lock a `Mutex`. What's different is how much the compiler can promise. A plain mutex works with no proofs at all, but it can deadlock. A mutex with a **level** asks for a bit of proof work, and in return Rattle can show that your program never deadlocks. The idea behind levels is an old one. Picture a building where everyone collects keys from the top floor down. If everybody follows that order, nobody can end up holding a key that somebody else needs while waiting for a key that person holds. Rattle's levels are that rule, checked by the proof.
 
 ## A plain Mutex: no proofs, no promises
 
@@ -62,7 +62,7 @@ Output:
 - `under` hands the locked value to a closure, which adds one more: 201.
 - The last part locks a mutex that sits inside another mutex and pushes onto the inner `Vec`.
 
-This is an ordinary `.rs` file, and it uses the Rust dialect's own lock types, from `std::lang::rust::native`. The std README says the dialect "has its own `Mutex`, `RwLock`, `Condvar`, `spawn` and `scope`, with no levels". Nothing here proves the program can't deadlock. It just happens not to. The std README gives the rule for a mutex with no level: it "can deadlock, and only partial code that holds no lock with a level may take it." **Partial** code is code that isn't proved to end. So the programs README lists one edit to this test that must not prove: taking the mutex "under a lock with a level".
+This is an ordinary `.rs` file, and it uses the Rust dialect's own lock types, from `std::lang::rust::native`. The std README says the dialect "has its own `Mutex`, `RwLock`, `Condvar`, `spawn` and `scope`, with no levels". Nothing here proves the program can't deadlock. It just happens not to. The std README gives the rule for a mutex with no level: it "can deadlock, and only partial code that holds no lock with a level may take it." **Partial** code is code that isn't proved to end. The repo tests that rule too: among the edits to this test that the programs README says must not prove is taking the mutex "under a lock with a level".
 
 ## Lock levels
 
@@ -85,11 +85,11 @@ fn count<Brand>(
 
 From [tests/programs/counter/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/src/main.rt), lines 12 to 21.
 
-`Mutex<Tally<Brand>, Leveled>` is the leveled kind. The `total_if` clause says when `count` is sure to end, in terms of this lock and the call's `lock_limit`. The core README explains that limit: "What a total call may wait for has to be below this. The heap counts as 0, a mutex as its level plus 1, and a `JoinHandle` as its level."
+`Mutex<Tally<Brand>, Leveled>` is the leveled kind. Don't worry about `Brand`, `Part`, `Share`, `AreUnused` and `counted`: they're the test's own bookkeeping for which thread added what, and [Rattle Specs](/specs/) showed a few of them. The line to read is the `total_if`. It says when `count` is sure to end, in terms of this lock and `this-call.lock_limit`. `this-call` is the current call, and its **lock limit** is a bound on what the call may wait for: everything a total call waits for has to be below it. The core README says how things count. The heap counts as 0, a mutex as its level plus 1, and a `JoinHandle` as its level. So the higher a lock's level, the higher the limit a call needs before it may wait for that lock.
 
-The body, lines 22 to 33 of the same file, is a `while done < 50` loop. Each turn takes the lock with `locked.lock()`, adds one through the guard, and gives the guard back before the next turn. Then it adds one to the atomic counter. After 50 turns it returns both shares.
+The body, lines 22 to 33 of the same file, is a `while done < 50` loop. Each turn takes the lock with `locked.lock()`, adds one through the guard with `guard.add_one`, and releases the guard with the guard's own method before the next turn. Then it adds one to the atomic counter. After 50 turns it returns both shares.
 
-How the guard is given back matters here. The `mutex` test above used `drop(guard)`, but the std README warns that for a leveled mutex, "`drop(guard)` is generic, so it frees the mutex but leaves the debt, and that function has no proof." The function that took the lock has to release the guard itself, with the guard's own method for that, and `count` does exactly that on every turn.
+How the guard is given back matters here. Taking a leveled lock leaves the thread owing a **debt**: the proof's record that this lock still has to be released. Releasing the guard properly pays it. The `mutex` test above used `drop(guard)`, but for a leveled mutex the std README warns that "`drop(guard)` is generic, so it frees the mutex but leaves the debt, and that function has no proof." The guard has to be released by the function that took it, through the guard's own method, and `count` does exactly that on every turn.
 
 The lock itself is made by the caller, `count_on_two_threads`:
 
@@ -106,7 +106,7 @@ fn count_on_two_threads<Brand>(tally: Tally<Brand>, left: Part<Brand>, right: Pa
 
 From the same file, lines 35 to 42.
 
-After these lines, it calls `thread::join` with two closures, each calling `count` on its own half of the shares, and adds up the results. The `2 < this-call.lock_limit` has a reason too: the std README says destructors may take a `Mutex` at level 0, "so a total `spawn` or `join` needs a lock limit above 2." `Mutex::with_level(tally)` makes the leveled mutex. Its level is a **ghost argument**, a value that only exists in proofs, so you don't see it in the code. The crate's `proofs/Invariants.antt` supplies it:
+After these lines, it calls `thread::join` with two closures, each calling `count` on its own half of the shares, and adds up the results. The `2 < this-call.lock_limit` has a reason too: the std README says destructors may take a `Mutex` at level 0, "so a total `spawn` or `join` needs a lock limit above 2." The README states that rule without working through the sum, so take the 2 as given. `Mutex::with_level(tally)` makes the leveled mutex. Its level is a **ghost argument**, a value that only exists in proofs, so you don't see it in the code. The crate's `proofs/Invariants.antt` supplies it:
 
 ```text
 abbrev pub count_on_two_threads {𝓁} : (generics : _) → count_on_two_threads-given {𝓁} generics
@@ -141,7 +141,9 @@ fn main() -> u8
 
 From the same [counter/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/src/main.rt), lines 83 to 95.
 
-The README on what's proved of a program explains what the mark buys. A total claim says the process ends, and "It also says that every thread returns, even if `main`'s return didn't stop the others, unless the claim says that it detaches. So no threads deadlock." This only holds on a fair run, one where no thread is **starved**, meaning kept from ever running.
+Notice that the closure passed to `on_new_thread` has clauses of its own, `ensures` and `total_if`, written after its `||` and before its body. Closures can carry a contract just like functions, and the [Rattle Cheat Sheet](/cheat-sheet/) has a smaller example.
+
+The [guarantees README](https://github.com/anthropics/rattle/blob/main/rattle/logic/guarantees/README.md), on what is proved of a program, explains what the mark buys. A total claim says the process ends, and "It also says that every thread returns, even if `main`'s return didn't stop the others, unless the claim says that it detaches. So no threads deadlock." This only holds on a fair run, one where no thread is **starved**, meaning kept from ever running.
 
 The `endless` test shows where the line is. A total function there starts a thread that runs forever, and the programs README lists "Calling it from a total `main`" as an edit that must not prove.
 
@@ -158,7 +160,9 @@ You've seen `thread::join` run two closures and wait for both. A few rules apply
 
 ## Atomics
 
-With atomics, memory ordering matters, and the proof checks it. The `dekker` test is the first step of Dekker's lock: raise your own flag, then go in only if the other thread's flag is down.
+With atomics, memory ordering matters, and the proof checks it. An **ordering** is the `Ordering` argument that every atomic load or store takes, as in Rust. It says how much the compiler and the processor may move other memory accesses around this one. `SeqCst`, short for sequentially consistent, is the strictest: all threads see every `SeqCst` access in one single order. `Release` and `Acquire` are weaker. They only make sure that a thread which reads a value with `Acquire` also sees what was written before the matching `Release` store.
+
+The `dekker` test is the first step of Dekker's lock: raise your own flag, then go in only if the other thread's flag is down.
 
 ```rust
 /// With only release and acquire, both threads could read 0, and so race.

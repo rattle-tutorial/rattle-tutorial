@@ -5,7 +5,9 @@ description: "How a Rattle crate's specs/ folder works: contract vocabulary writ
 
 import Quiz from '../../components/Quiz.astro';
 
-A clause can't call your Rattle functions. So when a contract needs a word like "larger" or "the largest leaf", that word has to be defined somewhere else. Each crate keeps those definitions in a `specs/` folder, written in AnTT. Think of the glossary at the end of a rental agreement. The agreement says "the Tenant", and the glossary says exactly who that is. The glossary is also part of what you sign, and the same goes for specs: they're part of what a crate promises. This page reads real spec files, from a two-line function up to records and recursive data types.
+A clause can't call your Rattle functions. So when a contract needs a word like "larger" or "the largest leaf", that word has to be defined somewhere else. Each crate keeps those definitions in a `specs/` folder, written in AnTT.
+
+A rental agreement's glossary is a close match. The agreement says "the Tenant", and the glossary says exactly who that is. The glossary is also part of what you sign. Specs are the same: they're part of what a crate promises, so they deserve as much care as the contracts that use them.
 
 ## What specs/ is for
 
@@ -31,7 +33,7 @@ Take it one line at a time.
 - **The imports.** A spec file brings in each name it uses. A clause gets the prelude's names without asking, but the reference says "a file of `specs/` imports what it uses". `ℕ`, the natural numbers, comes from `Prim.Native.Nat`, which is the same `ℕ` that clauses see.
 - **The signature.** `larger : ℕ → ℕ → ℕ` takes two natural numbers and returns one. Each `→` is one more argument, and the last type is the result.
 - **The definition.** `ltb x y` asks whether `x` is less than `y`, and `cond` picks between two values. The guide reads the line as `if x < y { y } else { x }`.
-- **`abbrev`.** It lets proofs see through the name to its definition. Without it, an AnTT definition is shut: the primer says "a definition's clauses are shut to everything", unless a proof asks to unfold them.
+- **`abbrev`.** It lets proofs see through the name to its definition. Without it, an AnTT definition is shut: a proof sees the name `larger`, but not what it computes, unless that proof asks to look inside.
 - **`pub`.** It can be used outside this file, which is what lets a clause write `specs.larger`.
 
 Here's how it connects to code. The contract of `max` says `result ≡ specs.larger x y`. Because `larger` is an `abbrev`, a proof can work out that `specs.larger 3 5` is 5, and compare that with what the body returns. A clause writes `specs.name` for anything `specs/Lib.antt` exports. Anything else needs an import, as [Rattle Contract Notation](/contract-notation/) shows.
@@ -66,7 +68,7 @@ Either pair P = P pair.0 ⊎ P pair.1
 
 The first line imports `larger` from crate `a`'s specs and, because of `pub`, exports it again. So `b`'s clauses can write `specs.larger` too.
 
-`Both` and `Either` take a pair and a property `P`. `Both` says each half has the property, and `Either` says at least one does. `T → Type ℓ` is the type of a property: a function from a value to a statement about it. The braces hold arguments you don't pass by hand. `{T : Type 0}` is an implicit type that AnTT works out, and `{ℓ}` is a universe level, a detail of AnTT that the primer covers. `b` uses these in clauses such as `total_if { specs.Both self (T-Drop.drop-total_if this-call) }`, on the drop of its `Pair`: dropping a pair ends if dropping each half ends.
+`Both` and `Either` take a pair and a property `P`. `Both` says each half has the property, and `Either` says at least one does. `T → Type ℓ` is the type of a property: a function from a value to a statement about it. The braces hold arguments you don't pass by hand. `{T : Type 0}` is an implicit type that AnTT works out, and `{ℓ}` is a universe level, a technical detail of AnTT that you can skip for now. (Proof files write it `𝓁`, in a different script. It's the same kind of thing.) `b` uses `Both` in the contract of its `Pair`'s drop, to say that dropping a pair ends if dropping each half ends.
 
 ## A data type and a recursive spec
 
@@ -127,7 +129,7 @@ fn main() -> u8
 }
 ```
 
-Work out `largest_leaf` for this tree by hand. The inner node holds 7 and 41, so its largest leaf is 41. The outer node compares that 41 with the leaf 9, which gives 41 again. `b::baseline()` promises `result ≡ 1`, so the sum is 42, and the test's `BUILD.bazel` expects exit status 42. The proof does the same work in a small lemma called `scores`, using only the spec.
+Work out `largest_leaf` for this tree by hand. The inner node holds 7 and 41, so its largest leaf is 41. The outer node compares that 41 with the leaf 9, which gives 41 again. `b::baseline()` promises `result ≡ 1`, so the sum is 42, and the test's `BUILD.bazel` expects exit status 42. The proof does the same work in a small **lemma** called `scores`, using only the spec. A lemma is a proved fact with a name, which other proofs can use. The `lemmas/` folder is for the same kind of thing: proofs that other crates may import.
 
 ## Pattern matching on lists
 
@@ -204,7 +206,7 @@ pub from Rattle.std.specs use MayLock
 pub from Rattle.std.specs.Concurrency.Thread use AtSomeLimit, child_call
 ```
 
-`pub mod Counters` declares the file, and the `pub from` lines make its names available as `specs.adding` and so on. Both are needed, because the reference says `pub mod File` on its own doesn't let a clause write `specs.File.name`. Here are some of the definitions, from [tests/programs/counter/specs/Counters.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/specs/Counters.antt):
+`pub mod Counters` declares the file, and the `pub from` lines make its names available as `specs.adding` and so on. You need both. The reference points out that `pub mod Counters` on its own wouldn't let a clause write `specs.Counters.adding`. Don't try to learn every name in that list: this lesson only uses `adding` and `max_share`. Here are some of the definitions, from [tests/programs/counter/specs/Counters.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/specs/Counters.antt):
 
 ```text
 pub record Contribution : Type 0 where

@@ -5,9 +5,9 @@ description: "Rattle explained for Java developers: traits, ownership, Option, R
 
 import Quiz from '../../components/Quiz.astro';
 
-This page is for you if you write Java and want to know what Rattle would feel like. The good news first: you already think in static types, generics and interfaces, so a lot will look familiar. The new parts come from Rust, which Rattle follows closely: values with one owner that decides when they're cleaned up, values that may be missing spelled out in the type, and errors returned as values. Then Rattle adds its own layer: contracts and proofs that the build checks for every call.
+If you write Java, you have a head start with Rattle. You already think in static types, generics and interfaces, so a lot will look familiar. The new parts come from Rust, which Rattle follows closely: values with one owner that decides when they're cleaned up, values that may be missing spelled out in the type, and errors returned as values. Then Rattle adds its own layer: contracts and proofs that the build checks for every call.
 
-Be fair to both sides. Java is mature, runs anywhere a JVM runs, and has decades of libraries and tools behind it. Rattle is a research preview that, in its README's words, "only supports x86-64 Linux". The top-level README even lists, as an open question, how to make it easy to adopt Rattle "from other language ecosystems, like JavaScript, the JVM, and .NET".
+Java has a big lead in other ways. It's mature, runs anywhere a JVM runs, and has decades of libraries and tools behind it. Rattle is a research preview that only supports x86-64 Linux. How to adopt Rattle from other ecosystems, the JVM among them, is still listed as an open question in its README.
 
 ## The big picture
 
@@ -97,7 +97,7 @@ Total area: 58.135
 The rectangle covers 38.7% of it
 ```
 
-This file starts with `#![dialect(Rust)]`, which puts it in the Rust dialect. Like every first program, it gets a verdict with no contract and no proof by hand. [Rattle Rust Dialect](/rust-dialect/) covers it.
+This file starts with `#![dialect(Rust)]`, which puts it in the Rust dialect: ordinary Rust rules, where a mistake such as a bad index stops the program at run time. Like every program in the repo's `first_programs` folder, it's proved safe with no contract and no proof written by hand. [Rattle Rust Dialect](/rust-dialect/) covers it.
 
 ## Garbage collection becomes ownership
 
@@ -112,7 +112,7 @@ static void share() {
 }
 ```
 
-Rattle works like Rust. The guide: each value has a single owner, who can lend it "to many readers with `&` or to one writer with `&mut`". When the owner goes out of scope, the compiler drops the value. Here's the bank program's account and the method that opens one. From [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 27 to 31:
+Rattle works like Rust. Each value has a single owner, who can lend it to many readers with `&` or to one writer with `&mut`. When the owner goes out of scope, the compiler drops the value. Here's the bank program's account and the method that opens one. From [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 27 to 31:
 
 ```rust
 struct Account {
@@ -236,7 +236,7 @@ transfer failed: no account with id 7
 moved 0.05 from #2 to #1
 ```
 
-What about the unchecked kind? Rattle has panics, and they aren't exceptions. The guide: "There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors." There's no `catch` for one. See [Rattle Panics](/panics/).
+What about the unchecked kind? Rattle has panics, and they aren't exceptions. A panic is the program giving up on the spot, for example on a bad index in the Rust dialect. Nothing unwinds: the process is killed with `SIGILL`, and no destructors (cleanup code) run. A signal is a message that Linux sends to a process, and `SIGILL`, short for "illegal instruction", ends it. There's no `catch` for one. See [Rattle Panics](/panics/).
 
 ## `int` overflow becomes something to prove
 
@@ -277,7 +277,7 @@ static int max(int x, int y) {
 }
 ```
 
-That `assert` does nothing by default. The [java command's docs](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) say "By default, assertions are disabled in all packages and classes", and `-ea` turns them on. Add-on tools such as JML let you write `requires` and `ensures` in special comments, but they sit outside the language, and the normal compiler skips comments. In Rattle, a contract is part of the function. From [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt), lines 24 to 29:
+That `assert` does nothing by default. The [java command's docs](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) say "By default, assertions are disabled in all packages and classes", and `-ea` turns them on. Add-on tools such as JML, the Java Modeling Language, let you write `requires` and `ensures` in special comments, but they sit outside the language, and the normal compiler skips comments. In Rattle, a contract is part of the function. From [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt), lines 24 to 29:
 
 ```rust
 #[total]
@@ -306,7 +306,7 @@ pub max {𝓁} : needs.max-needs {𝓁}
 max = record { returns = λ known. elim known.if-x-y.branch [ inl way ↦ grind_qf | inr way ↦ grind_qf ] }
 ```
 
-You don't need to read this yet. It splits on the two ways the `if` can go and lets a tactic called `grind_qf` finish each one. AnTT checks it at every build. If the body returned the smaller number, the goal would be false, no proof could check, and the build would fail. [Rattle Proofs](/proofs/) walks through it.
+You don't need to read this yet. It splits on the two ways the `if` can go and lets a tactic called `grind_qf` finish each one. A tactic is an automatic proof search that you call by name. AnTT checks it at every build. If the body returned the smaller number, the goal would be false, no proof could check, and the build would fail. [Rattle Proofs](/proofs/) walks through it.
 
 ## `synchronized` becomes a `Mutex`
 
@@ -343,7 +343,7 @@ fn add_often(count: &Mutex<u32>) {
 
 - `Mutex<u32>` holds the number. You reach it through `count.lock()`, which returns a guard.
 - `*guard += 1` changes the number through the guard, and `drop(guard)` lets go of the lock.
-- `lock()` needs no `.unwrap()`. The std README says `lock` and `join` "return no `Result`, since a panic aborts".
+- `lock()` needs no `.unwrap()`. In Rattle, `lock` and `join` return no `Result`, since a panic aborts the process anyway.
 
 `main` starts it like this, in lines 35 to 38 of the same [main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/mutex/src/main.rs):
 
@@ -362,11 +362,11 @@ Output:
 200
 ```
 
-Neither Java nor this plain `Mutex` rules out deadlock. The guide: "A plain `Mutex` doesn't need any proofs, but it may deadlock." A `Mutex<T, Leveled>` gives each lock a level, and then you can prove there's no deadlock, but only when `main` is `#[total]`. [Rattle Threads & Locks](/threads/) shows how.
+Neither Java nor this plain `Mutex` rules out deadlock. A plain `Mutex` needs no proofs, but it may deadlock. A `Mutex<T, Leveled>` gives each lock a level, and then you can prove there's no deadlock, but only when `main` is `#[total]`. [Rattle Threads & Locks](/threads/) shows how.
 
 ## Maven becomes Bazel
 
-There's no Maven Central. The guide says Rattle has no "procedural macros, build scripts or a package manager", and the README says it "doesn't provide any package registry". Each crate, Rattle's word for a module you build, has a `BUILD.bazel` file. From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
+There's no Maven Central. Rattle has no package manager, no package registry and no build scripts. Each crate, Rattle's word for a module you build, has a `BUILD.bazel` file. From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
 
 ```python
 load("@rattle//bazel:rules.bzl", "rattle_binary")
@@ -389,13 +389,13 @@ rattle_binary(
 
 ## What you get in return
 
-The threat model is precise. Assuming that the trusted base is correct, every run of a verified executable:
+The threat model lists what a verified build gives you. It starts from one assumption: the **trusted base** is correct. That's the set of parts nobody proved, such as the compiler's front end, AnTT and a model of x86 and Linux. Given that, every run of a verified executable:
 
 - has no undefined behavior, for any input and any thread schedule;
 - meets `main`'s contract, including never panicking if the contract says so;
 - terminates if `main` is total, no thread is starved, and Linux answers the runtime's calls.
 
-On top of that, a `requires` is checked at every call site when you build, not only when someone remembers `-ea`. You can skip proofs with `proved = False` while you iterate, but "Rattle makes no guarantees for these builds". And a buggy `max` can't get through a proved build with a contract that says otherwise. The limits are real, though. The trusted base includes the compiler's front end, AnTT and a model of x86 and Linux. A verified program "can still abort by running out of stack or heap". See [Rattle Limitations](/limitations/).
+On top of that, a `requires` is checked at every call site when you build, not only when someone remembers `-ea`. And if `max` returned the smaller number, its contract would stop the build. You can skip proofs with `proved = False` while you iterate, but "Rattle makes no guarantees for these builds". The limits are real, though. Everything rests on the trusted base, and a verified program "can still abort by running out of stack or heap". See [Rattle Limitations](/limitations/).
 
 :::note[A simple way to see it]
 Java finds an overflow or a broken precondition at run time, if it checks at all. Plain Rattle asks you to prove, when you build, that neither can happen.

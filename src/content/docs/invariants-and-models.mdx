@@ -5,7 +5,11 @@ description: "How Rattle types carry contracts: ghost fields that state an invar
 
 import Quiz from '../../components/Quiz.astro';
 
-Functions have contracts, and so can types. Rattle gives you two tools for that. An **invariant** is a fact that verified code keeps true for every value of a type. Think of the height bar at the entrance of a car park: every vehicle inside is under the limit, because each one was checked on the way in, so nobody inside has to measure again. A **model** is the mathematical value that stands for a value in contracts. Think of the balance on a bank statement: you see one number, not every entry behind it. This page starts with the guide's small `Even` example, then looks at both ideas in real programs.
+Functions have contracts, and so can types. Rattle gives you two tools for that.
+
+An **invariant** is a fact that verified code keeps true for every value of a type. A car park's height bar works like that: every vehicle inside is under the limit, because each one was checked on the way in, so nobody inside has to measure again.
+
+A **model** is the mathematical value that stands for a value in contracts. A bank statement's balance is a good picture: you see one number, not every entry behind it. The guide shows both ideas in one small type, `Even`, so that's the place to start.
 
 ## The Even example
 
@@ -61,7 +65,7 @@ The contract reference fills in the details:
 
 One practical detail comes from the derivation README. The invariant is asked for as late as possible, as a goal named `invariant_of-x`: "just before a changed value is used whole." So inside a function you may break it for a moment, for example while you update two fields one after the other, as long as it holds again before the value is used as a whole.
 
-Ghost fields can talk about values the code doesn't keep. The reference shows this with `Seen<T>`, a snapshot that takes no space. After `let before = Seen::of(&x)`, `before.1` is the value `x` had. From [docs/REFERENCE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md):
+Ghost fields can talk about values the code doesn't keep. The reference shows this with `Seen<T>`, a snapshot that takes no space. After `let before = Seen::of(&x)`, the reference writes the remembered value as `before.1`: the value `x` had. From [docs/REFERENCE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md):
 
 ```rust
 #[derive(Drop)]
@@ -91,7 +95,7 @@ impl Model for Tally {
 }
 ```
 
-It's the same shape as `Even`, without the invariant. Contracts see a `Tally` as a natural number, and that number is the private field `count`. Now its methods, from the same file:
+It's the same shape as `Even`, without the invariant. Contracts see a `Tally` as a natural number, and that number is the private field `count`. The `#[total]` on the struct isn't about the struct's own code. Marks on a type cover the methods that its derives write, here the derived `Drop`, as [Rattle Linear Types & Drop](/linear-types/) shows. Now its methods, from the same file:
 
 ```rust
 impl Tally {
@@ -114,7 +118,7 @@ impl Tally {
 - `new` promises `result ≡ count`: the tally you get back is the number you passed in.
 - `count` promises `result ≡ self.now`. `self` is a `&Tally`, so `self.now` is the value it points to, and contracts see that value as a number. So the clause says "you get the tally's number back."
 
-The field `count` is private, and it never appears in a contract. Crate `b` uses `Tally` in a function called `baseline`, and its doc comment says why that matters: "Its code depends on an inline body and two layouts of `a`, and its proof on none of them."
+The field `count` is private, and it never appears in a contract. Crate `b` uses `Tally` in a function called `baseline`, and its doc comment makes the point. `b`'s compiled code depends on details of `a`, such as how its types are laid out in memory. `b`'s proof depends on none of them, only on `a`'s contracts.
 
 The `separate` program has an edit script that tests exactly this. One edit adds a private field `spare: u64` to `Tally`. It changes the model's line from `λ count.` to `λ _ count.`, where `_` skips the new field, and it fixes the line that builds a `Tally`. The contracts' text stays the same.
 
@@ -158,7 +162,7 @@ impl Score for Card {
 }
 ```
 
-A card's value is its rank. Notice that the impl's `score` has no `ensures` of its own. It doesn't need one: the contract reference says "a method's clauses are its trait's, and an impl adds only when it ends and what it does." So the impl only has to prove that returning `self.rank` meets the trait's promise, given its own `value`.
+A card's value is its rank. Notice that the impl's `score` has no `ensures` of its own. It doesn't need one. A method in an impl takes its clauses from the trait, and the contract reference says an impl may add only two things: when the method ends, and what it does. So the impl only has to prove that returning `self.rank` meets the trait's promise, given its own `value`.
 
 Generic code can then rely on `value` without knowing the type. That's how `best<T: Score>` in crate `a` promises `specs.larger (T-Score.value x.now) (T-Score.value y.now)`: the larger of the two values, whatever `T` turns out to be.
 

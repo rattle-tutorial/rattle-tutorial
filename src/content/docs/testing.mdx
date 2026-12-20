@@ -256,7 +256,7 @@ The report names each kind of failure. An abort shows up as `panicked`, even on 
 
 ## Results, expected panics and skipped tests
 
-Three more features come straight from Rust. The `expectations` crate shows them. Its root is a `.rs` file, so it's in the [Rust dialect](/rust-dialect/), and that also makes the crate unconfined, so its panics carry messages.
+Three more features come straight from Rust. The `expectations` crate shows them. Its root is a `.rs` file, so it's in the [Rust dialect](/rust-dialect/), and that also makes the crate unconfined. `panic!` and the assertions only print their message in an unconfined crate, so this crate's panics carry messages.
 
 [tests/runner/expectations/src/lib.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/expectations/src/lib.rs), lines 13 to 22
 
@@ -273,7 +273,7 @@ fn fails() -> Result<(), u8> {
 }
 ```
 
-A test may return a result, as `main` may. It then fails if that's an `Err`, or a `u8` other than 0. In `succeeds`, `"7".parse::<u8>()` gives `Ok(7)`, the `?` takes the 7 out, and the test returns `Ok(())`. `fails` returns `Err(3)`, so it fails. Outside the dialect, a test that returns a `Result` has to be `#[unconfined]`.
+Like `main`, a test may return a `Result` or a `u8`. It fails if it returns an `Err`, or a number other than 0. In `succeeds`, `"7".parse::<u8>()` gives `Ok(7)`, the `?` takes the 7 out, and the test returns `Ok(())`. `fails` returns `Err(3)`, so it fails. Outside the dialect, a test that returns a `Result` has to be `#[unconfined]`.
 
 [tests/runner/expectations/src/lib.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/expectations/src/lib.rs), lines 29 to 37
 
@@ -352,7 +352,7 @@ ok      expectations::five
 
 ## Tests are proved too
 
-This is where Rattle parts ways with Rust. The runner's README puts it in one sentence: "Tests and their helpers are proved like any function, by every build of a proved crate." So a test with undefined behavior, or with a false `ensures`, fails the build, and the tests' executable gets a verdict that it's safe. A test is still allowed to panic, so a false `assert!` normally shows up only when the test runs.
+This is where Rattle parts ways with Rust. Every build of a proved crate proves its tests and their helpers, like any other function. So a test with undefined behavior, or with a false `ensures`, fails the build, and the tests' executable gets a verdict that it's safe. A test is still allowed to panic, so a false `assert!` normally shows up only when the test runs.
 
 The `halves` crate shows what happens when a test promises not to panic. Here's the function it tests:
 
@@ -425,7 +425,7 @@ tests-undoes_doubling = record {
 }
 ```
 
-The first two lines are the usual start of a proof file. The first `from` line imports `-` and `≤`, and the second names the type that this record must fill in. The part that matters is the `record`, which works like filling in a struct:
+AnTT gets its own lesson later, in [Rattle AnTT Basics](/antt-basics/), so here you only need the shape. The first two lines are the usual start of a proof file. The first `from` line imports `-` and `≤`: in a name like `◌-◌`, each `◌` marks where a number goes. The second `from` line names the type that this record must fill in. The part that matters is the `record`, which works like filling in a struct:
 
 - The loop is named after its variable, so its fields are `loop-number` and `loop-number-measure`.
 - `λ now. ...` is a function, like the closure `|now| ...` in Rust. `now` gives the variables as they are on that pass of the loop, so `now.number` is the current `number`.
@@ -477,7 +477,7 @@ Here's where test-only AnTT goes:
 
 ## Tests that do IO
 
-Only a function with `io` clauses can call one whose only contract is about IO. The `headers` crate has such a function, `write_header`, whose contract says nothing may be written to the file before the header. So its test says two things about IO, as in this example from the runner's README:
+This section is a preview of [Rattle IO Contracts](/io-contracts/), so don't worry if it feels quick. A contract can describe a function's IO, its input and output such as writing to a file, with `io` clauses. Only a function that has `io` clauses itself can call one whose only contract is about IO. The `headers` crate has such a function, `write_header`, whose contract says nothing may be written to the file before the header. So its test has to say two things about IO, as in this example from the runner's README:
 
 [tests/runner/README.md](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/README.md)
 
@@ -504,7 +504,7 @@ You can leave a module of tests unproved by naming it in the crate's `unproved_t
 ## Limits to know
 
 - Outside an unconfined crate, `panic!` and the assertions have no message. So `should_panic`'s `expected` can't match one there, and a failed `assert_eq!` shows no place or values. `expectations` can match messages because its `.rs` root makes the crate unconfined.
-- A test can have no `ghost` or `spec` clause, and no `requires` except `requires io`.
+- A test can have no `ghost` or `spec` clause (two more kinds of contract clause, for later lessons), and no `requires` except `requires io`.
 - A test in the crate's root can't be called `main`.
 - Tests run on the default allocator, even if the crate has a `#[global_allocator]`.
 

@@ -5,9 +5,9 @@ description: "How a Rattle crate is laid out: src, specs, proofs and lemmas, the
 
 import Quiz from '../../components/Quiz.astro';
 
-A Rattle crate keeps three kinds of text apart. Think of a contract as a paragraph in an agreement. `specs/` is the list of defined terms that the paragraph uses, and `proofs/` is the paperwork showing that each promise is kept. You read the agreement and its defined terms. A machine reads the paperwork for you.
+A Rattle crate keeps three kinds of text apart. A contract works like a paragraph in an agreement. `specs/` is the list of defined terms that the paragraph uses, and `proofs/` is the paperwork showing that each promise is kept. You read the agreement and its defined terms. A machine reads the paperwork for you.
 
-This page walks through each part using real crates from the repository: first the smallest kind, with only code, then one with every folder, then the Bazel rule that ties a crate together and the rule options you'll reach for first.
+You'll see each part in real crates from the repository: first the smallest kind, with only code, then one with every folder, then the Bazel rule that ties a crate together and the rule options you'll reach for first.
 
 ## The folders of a crate
 
@@ -21,7 +21,7 @@ A **crate** is a unit of compilation, the same idea as in Rust: one library or o
 | `lemmas/` | Proofs that other crates are allowed to import |
 | `BUILD.bazel` | A `rattle_library` or `rattle_binary` rule |
 
-Why split code, specs and proofs apart? Because you read them for different reasons. To learn what a crate promises, the guide says you only need its contracts, its `specs/`, the definitions they import and its Bazel file, "since AnTT checks the proofs for you." The threat model adds that "specifications can't depend on `proofs/`". So what a contract means can't hang on anything inside a proof.
+Why split code, specs and proofs apart? Because you read them for different reasons. To learn what a crate promises, you only need its contracts, its `specs/`, the definitions they import and its Bazel file, since AnTT checks the proofs for you. Specs also can't depend on anything in `proofs/`, so what a contract means can't hang on anything inside a proof.
 
 ## The smallest crates: code only
 
@@ -113,7 +113,7 @@ from std.Path use refl
 
 From [tests/programs/separate/a/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/proofs/Lib.antt), lines 4 to 10.
 
-The first two lines are boilerplate that the guide says proof files like this one start with. The name after `mod` is `proofs` in `Lib.antt`, and usually the file's own name elsewhere. `Rattle.a.crate.needs` holds the goals of each function in the crate named `a`, which is why the crate's name shows up in the path. The other lines import what the proofs use further down.
+Every proof file starts with a header like this, and you don't need to read it closely yet. The first two lines are the same kind of boilerplate in each file. `Rattle.a.crate.needs` holds the goals of each function in the crate named `a`, which is why the crate's name shows up in the path. The other lines import names that the proofs use further down.
 
 The crate's whole rule is three lines:
 
@@ -131,11 +131,11 @@ The labels start with `//` because this crate lives inside the Rattle repository
 
 ## The crate root and its name
 
-The **crate root** is the file where the crate starts. The guide says it's `src/main.rt` for a program or `src/lib.rt` for a library. Crate `a` is a library, so its root is `src/lib.rt`. The dialect README adds that the root may also be a `.rs` file.
+The **crate root** is the file where the crate starts: `src/main.rt` for a program or `src/lib.rt` for a library. Crate `a` is a library, so its root is `src/lib.rt`. The root may also be a `.rs` file, which puts it in the Rust dialect.
 
-The crate's **name** comes from the Bazel rule, not from a separate config file. The reference says "The rule's name is the crate's, so it has to be an identifier, and not a keyword." So `name = "a"` makes a crate called `a`, and that's the name other crates use to import it.
+The crate's **name** comes from the Bazel rule, not from a separate config file. The rule's name is the crate's name, so it has to be an identifier (a name you could give a variable), and not a keyword. So `name = "a"` makes a crate called `a`, and that's the name other crates use to import it.
 
-There's one twist. The reference says a crate's name is its target's name "up to the first dot". This lets you build the same source twice under different options. The repo does exactly that for a test program called `messages`, with a second, optimized rule:
+There's one twist. To be exact, a crate's name is its target's name up to the first dot. This lets you build the same source twice under different options. The repo does exactly that for a test program called `messages`, with a second, optimized rule:
 
 ```python
 rattle_binary(
@@ -152,7 +152,7 @@ The target is `messages.o3`, but the crate is still `messages`.
 
 ## One folder per crate
 
-The reference gives a rule about folders: "By default, every rule in a Bazel package takes that package's `src/`, `specs/` and `proofs/`, so give a library with proofs and its binary a folder each." A **Bazel package** is simply a folder with a `BUILD.bazel` file in it.
+One rule about folders matters early. A **Bazel package** is simply a folder with a `BUILD.bazel` file in it. By default, every rule in a Bazel package takes that package's `src/`, `specs/` and `proofs/`. So a library with proofs and the program that uses it each need a folder of their own.
 
 The verified compiler example follows that rule. Its library is in `examples/exprc`, and the program that uses it sits one folder down, in `examples/exprc/cli`:
 
@@ -173,11 +173,11 @@ From [examples/exprc/cli/BUILD.bazel](https://github.com/anthropics/rattle/blob/
 
 ## Inside specs/ and proofs/
 
-These folders follow a few rules of their own, from the reference:
+These folders follow a few rules of their own. You won't need them until you write specs and proofs, so treat this list as something to come back to later:
 
 - A clause in your code writes `specs.name` for anything that `specs/Lib.antt` exports. Anything else needs an import.
 - A folder `NAME` inside `specs/`, `proofs/` or `lemmas/` needs a file `NAME.antt` beside it, with a `pub mod` line for each file in the folder.
-- `proofs/Invariants.antt` is the exception and takes no such line. It's where loop invariants go.
+- `proofs/Invariants.antt` is the exception and takes no such line. It's where loop invariants go: facts that stay true on every pass of a loop, which a later lesson covers.
 - A file in `specs/` imports the crate's own types from `Rattle.CRATE.types`, with the crate's name in place of `CRATE`.
 - `lemmas/` holds the modules that `specs/Lemmas.antt` lists. With `pub mod Lemmas` in `specs/Lib.antt`, other crates reach them as `Rattle.CRATE.specs.Lemmas.NAME`.
 
@@ -234,7 +234,7 @@ The reference lists the common attributes of `rattle_library` and `rattle_binary
 | `whole_program` | With `o3`, optimizes all of a program's crates as one |
 | `const_eval` | Needed when a constant or static calls into the library, like `AtomicUsize::new(0)` or `size_of`, and for `thread_local!` |
 | `proved` | `False` skips its proofs and those of the crates below it |
-| `unproved` | Modules that its theorem leaves out |
+| `unproved` | Modules left out of its theorem, the proved statement about its contracts |
 | `axioms` | The axioms its specs and proofs may use |
 | `logic` | Extra AnTT libraries for its specs and proofs |
 
@@ -253,10 +253,10 @@ rattle_library(
 From [tests/dialect/real_types/makers/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/real_types/makers/BUILD.bazel), lines 6 to 12.
 
 :::caution[proved = False means no guarantee]
-The reference is clear about what you give up: "Then nothing is guaranteed, even of safe code, and a proved crate can't depend on it." Some crates need it, such as a program that foreign code calls into. Just know what it costs.
+In the reference's words: "Then nothing is guaranteed, even of safe code, and a proved crate can't depend on it." Some crates need it, such as a program that foreign code calls into. Just know what it costs.
 :::
 
-**Axioms** need a word of their own. An axiom is a fact assumed without proof, and by default a proof can't use any. If your proofs need classical mathematics, you can allow excluded middle (every statement is either true or false) and choice in the rule:
+**Axioms** need a word of their own. An axiom is a fact assumed without proof, and by default a proof can't use any. If your proofs need classical mathematics, you can allow excluded middle (every statement is either true or false) and choice (the axiom of choice, another rule from classical mathematics) in the rule:
 
 ```python
 rattle_library(name = "shapes", axioms = ["Prim.Axiom.lem", "Prim.Axiom.ac"])
