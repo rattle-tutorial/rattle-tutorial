@@ -27,11 +27,13 @@ export default defineConfig({
 			// New file names so browsers drop the cached old (green) icon. favicon.svg stays for anything that asks for it by name.
 			favicon: '/favicon-rt2.svg',
 			customCss: ['./src/styles/custom.css'],
-			// Header: the RT∎ mark with the wordmark "rattle" (teal) "tutorial".
+			// Header: the RT∎ mark with the wordmark "rattle" (amber) "tutorial".
 			components: {
 				SiteTitle: './src/components/SiteTitle.astro',
 				// Light mode for first-time visitors; the theme switch still offers Dark and Auto.
 				ThemeProvider: './src/components/ThemeProvider.astro',
+				// Contact, Privacy Policy and the email address under every page.
+				Footer: './src/components/Footer.astro',
 			},
 			head: [
 				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '48x48', href: publicPath('favicon-rt2-48.png') } },
@@ -44,6 +46,30 @@ export default defineConfig({
 				{ tag: 'meta', attrs: { property: 'og:image:alt', content: 'Rattle Tutorial: learn Rattle step by step, with contracts, proofs and real code' } },
 				{ tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
 				{ tag: 'meta', attrs: { name: 'twitter:image', content: publicUrl('og-image.png') } },
+				// Google Analytics (property rattletutorial.org). Only on the real domain, never on localhost or
+				// a preview, and only after the page has loaded and the browser is idle, so it never slows a lesson.
+				// The privacy page (/privacy-policy/) names it.
+				{
+					tag: 'script',
+					content: `(function () {
+	if (location.hostname !== 'rattletutorial.org') return;
+	var id = 'G-EVN5F5X8VH';
+	window.dataLayer = window.dataLayer || [];
+	window.gtag = function () { window.dataLayer.push(arguments); };
+	window.gtag('js', new Date());
+	window.gtag('config', id);
+	function load() {
+		var s = document.createElement('script');
+		s.async = true;
+		s.src = 'https://www.googletagmanager.com/gtag/js?id=' + id;
+		document.head.appendChild(s);
+	}
+	window.addEventListener('load', function () {
+		if ('requestIdleCallback' in window) window.requestIdleCallback(load, { timeout: 4000 });
+		else setTimeout(load, 1500);
+	});
+})();`,
+				},
 			],
 			// Collapsible category sections (each has an expand/collapse caret).
 			// Add lessons here as new pages appear in src/content/docs/.
@@ -112,6 +138,13 @@ export default defineConfig({
 						{ label: 'What Rattle Proves', slug: 'trust' },
 						{ label: 'Rattle Cheat Sheet', slug: 'cheat-sheet' },
 						{ label: 'Rattle FAQ', slug: 'faq' },
+					],
+				},
+				{
+					label: 'About',
+					items: [
+						{ label: 'Contact', slug: 'contact' },
+						{ label: 'Privacy Policy', slug: 'privacy-policy' },
 					],
 				},
 			],
