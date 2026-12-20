@@ -1,0 +1,348 @@
+---
+title: Rattle Standard Library
+description: "A beginner's tour of Rattle's standard library: collections, text, Option and Result, files, clocks, sockets and threads, and what each is proved to do."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Most of what you'd reach for in Rust's standard library is in Rattle's too: `Vec`, `String`, `HashMap`, `format!`, files and threads. The difference is a word you'll see on every line of this tour: proved. Nearly all of the library is proved safe, but most of it doesn't yet promise what it computes. So for each area the useful question is: if I call this, what can my own proofs count on? Each section below answers that in the same shape. If you want X, use Y, and here's what's proved about it.
+
+## Three crates, one line in your build file
+
+The library comes in layers:
+
+| Crate | What's in it |
+|---|---|
+| `core` | What the language needs, and whatever needs no heap. Every crate gets it. |
+| `alloc` | `Vec` and `Box`, for code that has no `std` |
+| `std` | Everything for a program on an operating system: `Arc`, `String`, formatting, `fs`, `io`, `thread` and the locks of `sync`, plus `core`'s and `alloc`'s modules under the same names |
+
+In practice you want `std`. You get it by listing it in your crate's Bazel rule, as the guide shows:
+
+```python
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "program",
+    deps = ["@rattle//library/std"],
+)
+```
+
+From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), lines 20 to 25.
+
+That line also gives your crate `std`'s **prelude**, the names that are in scope without a `use`. The std README adds one surprise: a program has to list `std` even if only a dependency uses it, "since the prelude gives it an allocator."
+
+## Two kinds of promise
+
+The library makes two different kinds of promise, and it helps to keep them apart.
+
+- **Proved safe** means the code has no undefined behavior, such as reading memory it doesn't own. Your program can still get a verdict while using it. But your proofs learn nothing about what it returns.
+- A **functional contract** says what a function computes, in an `ensures`. Your proofs can build on it.
+
+The guide states where things stand, and the exact wording matters: "All but a few modules of the library are proven safe, but most of it doesn't have functional contracts yet." Its example of the gap: "you can't prove anything that depends on what some iterators yield."
+
+Then there's a third, smaller group: modules with no proofs at all. The std README says `std`'s and `alloc`'s `BUILD.bazel` files list them, and "A program that can reach one gets no verdict, and needs `proved = False`." `Box::new_uninit` and `spare_capacity_mut` are among them. `core` has a few as well, such as `MaybeUninit::zeroed` and `ManuallyDrop::take`.
+
+## You don't have to write proofs to use it
+
+Before the details, here's the reassuring part. This plain Rattle program uses a map, counted pointers and a lock, and its doc comment says it has "no clause or proof":
+
+```rust
+/// These make no system call.
+mod counting {
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
+
+    pub fn look_up(key: u8) -> u8 {
+        let shared = Rc::new(40u8);
+        let table: HashMap<u8, Rc<u8>> = [1, 2].into_iter().map(|it| (it, shared.clone())).collect();
+        table.get(&key).map_or(0, |found| **found)
+    }
+```
+
+From [tests/programs/allowing/library/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/allowing/library/src/main.rt), lines 7 to 17.
+
+`look_up` builds a `HashMap` from an iterator with `collect`, where both keys point to the same `Rc` holding 40. Then it looks a key up, and `map_or` gives 0 if the key isn't there.
+
+```rust
+    pub fn add_under_a_lock(first: u8, second: u8) -> u8 {
+        let sum = Arc::new(Mutex::new(*Box::new(first).clone()));
+        let mut guard = sum.lock();
+        *guard = guard.wrapping_add(second);
+        *guard
+    }
+}
+```
+
+From the same file, lines 19 to 25.
+
+Two things look different from Rust. `sum.lock()` has no `.unwrap()`: in Rattle, `lock` and `join` return no `Result`, since a panic aborts the process anyway. And the addition is `wrapping_add`. A plain `+` in plain Rattle would need a proof that it can't overflow, and wrapping on purpose owes none. The program's `main` calls `add_under_a_lock(look_up(2), 2)`, and the test expects exit status 42.
+
+## Collections
+
+**If you want a growable list, use `Vec`.** A contract sees a vector as the list of its elements, and nothing else: not its capacity and not its allocator. Its iterators say what they yield, and its own `extend` says what it adds. When it's full, `push` doubles the capacity, or starts it at 4 if it was 0. Two practical notes from the library's READMEs: a `vec!` that lists about 200,000 elements hits the compiler's limit on macro steps, so write `Vec::from([..])` instead, and a `try_` method such as `try_push` gives an `Err` when memory runs out, where any other method aborts.
+
+**If you want a map or a set, use `HashMap` and `HashSet`, or `BTreeMap` and `BTreeSet` for keys in order.** Both kinds keep an invariant of their own, so the types carry their bounds: `K: Hash` and `S: BuildHasher` for the hash maps, `Ord` for the B-trees. A contract sees either kind as just the list of its entries.
+
+| | Hash map or set | B-tree map or set |
+|---|---|---|
+| Order of entries | None promised. Any change of keys may reorder the list. | Their own order, by `Ord` |
+| What iterators say | `drain`, `collect` and `from` an array say what they give | `iter`, `keys`, `values` and the owning iterators say what they yield, and that they end |
+| Watch out for | The default hasher has a fixed seed, so use `RandomState` for keys an adversary picks. The contracts say nothing of look-ups with a `RandomState`. | Nothing says what `extend` adds, or what `collect` gives |
+
+**If you want a queue, use `VecDeque`.** It's there, along with `LinkedList` and `BinaryHeap`. Nothing says what the `extend` of a `VecDeque` or a `LinkedList` adds, or that it ends. The `maze` first program uses a `VecDeque` as its queue.
+
+## Text and numbers
+
+**If you want text, use `String` and `&str`.** Every text is UTF-8, and that's proved. The library's contracts cover encoding, checking and decoding UTF-8, parsing integers and floats (though not which error you get), slicing, trimming, `lines`, ASCII's classes and cases, and searching and splitting, unless the pattern is a closure. What they don't cover: Unicode's upper and lower case beyond ASCII, which promise only to return.
+
+**Integers** have exact contracts for their arithmetic, division, shifts, powers, logarithms and roots. **Formatting** is covered for a plain `{}` of a number, a `bool`, a `char`, a `&str` or a `String`, and a few `{:?}` forms. Nothing is promised for a hole with options, such as `{:>8}`, or for what a print writes.
+
+The `text` program shows what those contracts let you prove. Its README entry: "Showing an integer and parsing it gives it back, and so does pushing and popping a character."
+
+```rust
+fn again(n: u32) -> Result<u32, ParseIntError>
+    ensures { result ≡ Ok n }
+{
+    n.to_string().as_str().parse::<u32>()
+}
+```
+
+From [tests/programs/text/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/text/src/main.rt), lines 9 to 13.
+
+Turn `n` into text, parse it back, and the `ensures` promises you get `Ok n`. The proof is short because it leans on three library contracts, one per call:
+
+```text
+pub again-returns {𝓁} : needs.again-returns-goal {𝓁}
+again-returns it =
+    let shown = it.to_string.ensures.value in
+    natural_round_trip (2 ^ 32 - 1) it.args.n _ (omega only it.ranges.n)
+      (rw (← shown, ← it.as_str.ensures.value) it.parse.ensures.value)
+```
+
+From [tests/programs/text/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/text/proofs/Lib.antt), lines 15 to 19.
+
+`it.to_string.ensures.value`, `it.as_str.ensures.value` and `it.parse.ensures.value` are the `ensures` facts of the three calls. `natural_round_trip` comes from `core`'s `specs/Lemmas/Numbers/Decimal`, which the core README sums up as "Parsing what was written gives the same integer". `2 ^ 32 - 1` is the largest `u32`.
+
+Here's the second claim:
+
+```rust
+fn push_and_pop(text: &mut String, c: char) -> Option<char>
+    ensures { (result ≡ Some c) × (text.new ≡ text.old) }
+{
+    text.push(c);
+    text.pop()
+}
+```
+
+From the same file, lines 27 to 32.
+
+`×` means "and", and `text.old` and `text.new` are the string before and after the call. So: you get back the character you pushed, and the string ends up as it started. The test's [BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/text/BUILD.bazel) expects exit status 42, the result of `again(42)`. The README also lists what must not prove, and one entry is a good warning: "Learning what a `dyn` iterator gives." Behind a `dyn`, the contracts say nothing.
+
+## Option and Result
+
+**If you want a value that may be missing, use `Option`. For a failure with a reason, use `Result`.** They work as in Rust, with `?`, `map`, `and_then` and `let .. else`. The `rpn` first program, a calculator for reverse Polish notation, uses both:
+
+```rust
+fn tokenize(input: &str) -> Result<Vec<Token>, String> {
+    input
+        .split_whitespace()
+        .map(|word| match word {
+            "+" => Ok(Token::Plus),
+            "-" => Ok(Token::Minus),
+            "*" => Ok(Token::Times),
+            "/" => Ok(Token::Divide),
+            _ => word
+                .parse()
+                .map(Token::Number)
+                .map_err(|e| format!("bad token '{word}': {e}")),
+        })
+        .collect()
+}
+```
+
+From [tests/first_programs/rpn/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/rpn/src/main.rt), lines 15 to 29.
+
+Each word becomes `Ok` of a token, or an `Err` with a message. `collect` into a `Result<Vec<Token>, String>` stops at the first `Err`. The program's `main` runs eight inputs through it:
+
+```rust
+fn main() {
+    let inputs = ["3 4 +", "12 2 5 * - 7 *", "-9 2 /", "1 0 /", "8 +", "2 two *", "1 2 3 +", ""];
+    for input in inputs {
+        match tokenize(input).and_then(|tokens| evaluate(&tokens)) {
+            Ok(value) => println!("{input:?} = {value}"),
+            Err(message) => println!("{input:?} failed: {message}"),
+        }
+    }
+}
+```
+
+From the same file, lines 58 to 66.
+
+The repo's expected output, from [tests/first_programs/rpn/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/rpn/expected.txt), is:
+
+Output:
+
+```text
+"3 4 +" = 7
+"12 2 5 * - 7 *" = 14
+"-9 2 /" = -4
+"1 0 /" failed: division by zero
+"8 +" failed: not enough operands for Plus
+"2 two *" failed: bad token 'two': invalid digit found in string
+"1 2 3 +" failed: leftover values: [1, 5]
+"" failed: empty expression
+```
+
+This is a first program, in the Rust dialect, so its verdict says it's safe and nothing more. As for what's proved about the types themselves: the iterators of `Option` and `Result` say what they yield, and of an IO error's `kind`, a contract says only whether it's `NotFound` or `Interrupted`.
+
+## Printing and files
+
+**If you want to print, use `println!` or `io::stdout()`, from an unconfined function.** An **unconfined** function is one that may exit and do any IO. You mark one with `#[unconfined]`. In a crate whose root is in the Rust dialect and whose `main` has no clause, a function with no clause about IO is unconfined without the mark. The std README draws the line: "Printing needs an unconfined function, and formatting doesn't." Here's the `hello` program:
+
+```rust
+#![dialect(Rust)]
+
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+fn main() -> io::Result<ExitCode> {
+    let text = "hello\n";
+    io::stdout().write_all(text.as_bytes())?;
+    Ok(ExitCode::SUCCESS)
+}
+```
+
+From [tests/programs/hello/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/hello/src/main.rt), lines 6 to 15.
+
+The repo's expected output, from [tests/programs/hello/output](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/hello/output), is:
+
+Output:
+
+```text
+hello
+```
+
+`stdout` has no contract about IO. A program that wants to claim what it prints calls `io::write` or `io::write_all` instead, or uses a `StdoutSession`.
+
+**If you want to read or write files, use `std::fs`.** From an unconfined function, it works as you'd expect:
+
+```rust
+mod reading {
+    #[unconfined]
+    pub fn length(path: &str) -> Option<usize> {
+        std::fs::read(path).ok().map(|bytes| bytes.len())
+    }
+}
+```
+
+From [tests/programs/allowing/library/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/allowing/library/src/main.rt), lines 27 to 32.
+
+To prove something about what a program does with files, you need **IO clauses**, contracts about its system calls, covered in [Rattle IO Contracts](/io-contracts/). Under such a claim, the std README allows a file to be opened only by `File::open`, `File::create` or `OpenOptions::open`, and you use `File::rename`, `File::remove` and friends in place of the `fs` functions.
+
+:::caution[Special files]
+The programs README warns that "Nothing is claimed, not even memory safety, once a program opens a special file," such as `/proc/self/mem` or most devices. Any path can be a link to one, so a program that takes paths from other people needs a sandbox.
+:::
+
+## Running other programs and the environment
+
+**If you want to start another process: you can't.** The guide says the library "can't start a process", and the std README gives the reason: "There is no `Command`, since the logic doesn't allow its calls."
+
+The environment is read-only. Nothing sets an environment variable. `Args::next` may panic, so a program that must never panic uses `next_bytes`. And a proof can't assume there's an argument at all, "not even the program's name." `process::id` and `process::exit` need an unconfined function.
+
+## Clocks, sleep and sockets
+
+**If you want the time, use `Instant` or `SystemTime`. To wait, use `thread::sleep`. To talk over a network, use `TcpStream` and friends.** All of these need an unconfined function, and so does dropping a socket. Here are two from a test program, each in its own module:
+
+```rust
+mod greeting {
+    use std::io::{self, Write};
+    use std::net::{SocketAddr, TcpStream};
+
+    #[unconfined]
+    pub fn greet(port: u16) -> io::Result<()> {
+        TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], port)))?.write_all("hello\n".as_bytes())
+    }
+}
+
+mod resting {
+    #[unconfined]
+    pub fn rest() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+```
+
+From [tests/programs/allowing/system/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/allowing/system/src/main.rt), lines 24 to 39.
+
+What's proved about them:
+
+- **Clocks** are the one exception to "unconfined only": a function with IO clauses may read them, and `now`, `elapsed` and `try_elapsed` give what Linux answered. Their arithmetic is exact, in nanoseconds. That an `Instant` never goes back isn't proved. It's a premise named `NeverGoesBack`, which a claim may assume.
+- **Panics:** `now`, `elapsed` and `sleep` panic if Linux refuses the call. A program that must never panic uses `Instant::try_now`, `SystemTime::try_elapsed` and `try_sleep`.
+- **Names of hosts** are looked up in `/etc/hosts`, then by asking the servers in `/etc/resolv.conf`. Nothing reads `nsswitch.conf`. For a program that picks its own servers, `net::dns` has the resolver and its messages.
+
+[Rattle and Databases](/databases/) puts a TCP connection to real use.
+
+## Threads
+
+**If you want threads, use `thread::spawn`, `thread::join` or a scope, with `Mutex`, `RwLock`, `Condvar` and atomics.** They have a lesson of their own, [Rattle Threads & Locks](/threads/). A few library facts to keep in mind:
+
+- `spawn` aborts when it's refused a thread, the way `Box::new` does when it's refused memory. A `Builder` gives an `Err` instead.
+- A `Condvar` has no timed wait. The Rust dialect's own `Condvar` has one.
+- `sync::mpsc` channels exist only in the dialect. They're proved safe, and "only tests check what it delivers."
+- `Once`, `OnceLock`, `LazyLock` and `Barrier` are proved safe too, and only tests check whom they let through.
+
+## The tour in one table
+
+| If you want | Use | What's proved, beyond safety |
+|---|---|---|
+| A growable list | `Vec` | A contract sees its elements. Its iterators say what they yield. |
+| A map or a set | `HashMap`, `BTreeMap`, and the sets | A contract sees the list of entries. B-tree iterators say what they yield. |
+| Text | `String`, `&str` | Always UTF-8. Parsing, slicing, trimming and searching have contracts. |
+| Numbers as text | `to_string`, `format!("{}")`, `parse` | What a plain `{}` shows, and parsing it back |
+| Optional values and errors | `Option`, `Result` | Their iterators say what they yield |
+| Printing | `println!`, `io::stdout` | Nothing about IO. Use `io::write` to claim what you print. |
+| Files | `std::fs`, `File`, `OpenOptions` | With IO clauses, which calls are made |
+| Another program | Nothing | No `Command` exists |
+| Time | `Instant`, `SystemTime`, `thread::sleep` | Clocks give what Linux answered. `try_` forms don't panic. |
+| A network | `TcpStream`, `net::dns` | Unconfined code only |
+| Threads | `thread::spawn`, `Mutex` | See [Rattle Threads & Locks](/threads/) |
+
+## Recap
+
+- `std` sits on `alloc` and `core`, and one line in your Bazel rule brings it in.
+- Nearly all of the library is proved safe, but most of it has no functional contract yet. A program that reaches an unproved module gets no verdict.
+- Collections, text, integers and many iterators have contracts your proofs can use. A `dyn` iterator, Unicode's cases and formatting with options don't.
+- Printing, files, clocks, sleep and sockets need an unconfined function, unless you write IO clauses. There's no way to start another process.
+- `lock` and `join` return no `Result`. When memory runs out, a `try_` method gives an `Err`, and any other method aborts.
+
+Next up: [Rattle and Databases](/databases/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "What does it mean that most of the library is proved safe but has no functional contract?",
+		options: ["It has no undefined behavior, but your proofs learn nothing about what it returns", "It may corrupt memory", "It only works in the Rust dialect"],
+		answerIndex: 0,
+	},
+	{
+		question: "How does a Rattle program start another program?",
+		options: ["With std::process::Command", "With a thread", "It can't, since there is no Command"],
+		answerIndex: 2,
+	},
+	{
+		question: "Which kind of function can call println!?",
+		options: ["A total function", "An unconfined function", "Any function with an ensures clause"],
+		answerIndex: 1,
+	},
+]} />
+
+## Read more
+
+- [The std README](https://github.com/anthropics/rattle/blob/main/rattle/library/std/README.md): what isn't proved, and the rules for allocation, text, IO, files, threads and collections
+- [The core README](https://github.com/anthropics/rattle/blob/main/rattle/library/core/README.md): how to read a contract, which iterators say what they yield, and the lemmas for your proofs
+- [The alloc README](https://github.com/anthropics/rattle/blob/main/rattle/library/alloc/README.md): `Vec` and `Box` without `std`, and the `try_` methods
+- [tests/programs/text/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/text/src/main.rt): claims that rest on the library's contracts for text
+- [tests/programs/allowing/library/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/allowing/library/src/main.rt): maps, counted pointers, locks and files with no proofs at all

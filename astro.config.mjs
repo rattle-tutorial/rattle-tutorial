@@ -143,6 +143,7 @@ export default defineConfig({
 						{ label: 'Rattle Unsafe Code', slug: 'unsafe-code' },
 						{ label: 'Rattle Inline Assembly', slug: 'inline-assembly' },
 						{ label: 'Rattle Macros', slug: 'macros' },
+						{ label: 'Rattle Standard Library', slug: 'standard-library' },
 					],
 				},
 				{

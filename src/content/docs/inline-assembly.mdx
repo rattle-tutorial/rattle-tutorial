@@ -257,7 +257,7 @@ The README's list of limits is long. These are the ones you'll hit first:
 - **Only plain computation.** The function is total and not generic. It takes and returns scalars of up to 64 bits, and may borrow scalars, arrays, slices, `Simd`s and some structs. It calls nothing, and can't read past the end of a slice.
 - **The reference is held to the same rule.** A program's verdict refuses a reference that can reach a system call, a thread, an atomic, a writable static or an indirect call. The test script for `asm_identity` checks this: a reference that changes a static, or one that unparks its own thread, must fail with "may only compute".
 - **A small instruction set.** There's no `push`, `pop` or integer division, and no AES, SHA or ADX. On a single float, only `add`, `sub`, `mul`, `div` and `fmadd231` work.
-- **Some flags are unknown.** The model leaves some processor flags unknown that x86-64 defines, and code that tests one gets the goal `⊥`, which means false and can't be proved.
+- **Some flags are unknown.** The small machine the proof runs on leaves some processor flags unknown that x86-64 defines, and code that tests one gets the goal `⊥`, which means false and can't be proved.
 - **Size.** A few thousand instructions work. With 30,000, AnTT runs out of stack.
 - **Never inlined.** The README notes that the code "doesn't pay for a few instructions."
 - **No signal handlers.** A handler would overwrite the frame, so no verdict covers a program that has one.

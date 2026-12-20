@@ -5,7 +5,7 @@ description: "What unsafe means in Rattle, why following a raw pointer needs a p
 
 import Quiz from '../../components/Quiz.astro';
 
-In Rust, an `unsafe` block is where you take over from the compiler and promise that the code is fine. Rattle keeps the keyword but changes the deal. An `unsafe` block is still a place the borrow checker can't vouch for, but your promise isn't taken on trust: it has to be proved, and the build fails until it is. For most code the compiler writes that proof itself. Once your code follows a raw pointer, it can't, and you write the proof by hand. That's real work, so this lesson starts small, with a four-line `Vec` accessor, and ends with the shortcuts that keep the handwritten part as small as possible.
+In Rust, an `unsafe` block is where you take over from the compiler and promise that the code is fine. Rattle keeps the keyword but changes the deal. An `unsafe` block is still a place the borrow checker can't vouch for, but your promise isn't taken on trust: it has to be proved, and the build fails until it is. For most code the compiler writes that proof itself. Once your code follows a raw pointer, it can't, and you write the proof by hand. That's real work, so this lesson starts small, with a short `Vec` accessor, and ends with the shortcuts that keep the handwritten part as small as possible.
 
 ## What `unsafe` marks
 
@@ -314,4 +314,4 @@ Next up: [Rattle Inline Assembly](/inline-assembly/).
 - [Derivations](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): the section "When you prove by hand", with the statements that have no rule
 - [tests/programs/vec/vec/proofs/Methods.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/vec/proofs/Methods.antt): the full proof of `at` and the vector's other methods
 - [tests/programs/operations/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/operations/proofs/Lib.antt): the smallest complete script
-- [tests/programs/by_hand/block/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/block/proofs/Lib.antt): a proof of one block, inside a loop the compiler proves
+- [tests/programs/by_hand/block/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/block/proofs/Lib.antt): a proof of one block, with the default tactic left to answer the loop around it
