@@ -25,7 +25,7 @@ export default defineConfig({
 			title: 'Rattle Tutorial',
 			logo: { src: './src/assets/logo.svg', alt: 'Rattle Tutorial logo' },
 			// New file names so browsers drop the cached old (green) icon. favicon.svg stays for anything that asks for it by name.
-			favicon: '/favicon-rt.svg',
+			favicon: '/favicon-rt2.svg',
 			customCss: ['./src/styles/custom.css'],
 			// Header: the RT∎ mark with the wordmark "rattle" (teal) "tutorial".
 			components: {
@@ -34,9 +34,9 @@ export default defineConfig({
 				ThemeProvider: './src/components/ThemeProvider.astro',
 			},
 			head: [
-				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '48x48', href: publicPath('favicon-rt-48.png') } },
-				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: publicPath('apple-touch-icon-rt.png') } },
-				{ tag: 'meta', attrs: { name: 'theme-color', content: '#0f172a' } },
+				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '48x48', href: publicPath('favicon-rt2-48.png') } },
+				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: publicPath('apple-touch-icon-rt2.png') } },
+				{ tag: 'meta', attrs: { name: 'theme-color', content: '#1c1917' } },
 				// The picture shown when a link to the site is shared.
 				{ tag: 'meta', attrs: { property: 'og:image', content: publicUrl('og-image.png') } },
 				{ tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
