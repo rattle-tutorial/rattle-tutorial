@@ -178,3 +178,33 @@
 .sl-link-button.primary:hover {
 	opacity: 0.9;
 }
+
+/* "Star on GitHub" box (Intro, Contact, Privacy). Same look as the box under every lesson. */
+.star-ask {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem 1rem;
+	padding: 1rem 1.25rem;
+	border: 1px solid var(--sl-color-accent);
+	border-radius: 0.6rem;
+}
+.sl-markdown-content .star-ask p {
+	margin: 0;
+	flex: 1 1 20rem;
+}
+.sl-markdown-content a.star-ask-button,
+.sl-markdown-content a.star-ask-button:hover {
+	margin: 0;
+	padding: 0.5rem 1rem;
+	border-radius: 999px;
+	background: #ff7a59;
+	color: #1a1a1a;
+	font-weight: 600;
+	text-decoration: none;
+	white-space: nowrap;
+}
+.sl-markdown-content a.star-ask-button:hover {
+	filter: brightness(1.08);
+}
