@@ -1,0 +1,40 @@
+---
+// Header logo: the RT∎ mark plus the wordmark "rattle" (accent) "tutorial", in monospace.
+import logo from '../assets/logo.svg';
+const { siteTitleHref } = Astro.locals.starlightRoute;
+---
+
+<a href={siteTitleHref} class="site-title" aria-label="Rattle Tutorial, home">
+	<img src={logo.src} alt="" width="32" height="32" />
+	<span class="wordmark" aria-hidden="true" translate="no"><span class="a">rattle</span><span class="b">tutorial</span></span>
+</a>
+
+<style>
+	.site-title {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		text-decoration: none;
+		white-space: nowrap;
+		min-width: 0;
+	}
+	img {
+		width: 2rem;
+		height: 2rem;
+		border-radius: 0.45rem;
+		flex-shrink: 0;
+	}
+	.wordmark {
+		font-family: ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+		font-weight: 700;
+		font-size: 1.3rem;
+		letter-spacing: -0.01em;
+		overflow: hidden;
+	}
+	.a {
+		color: var(--sl-color-accent-high);
+	}
+	.b {
+		color: var(--sl-color-white);
+	}
+</style>

@@ -1,14 +1,14 @@
 /* ============================================================
-   Rattle Tutorial: black & white theme with a green accent
+   Rattle Tutorial: black & white theme with a teal accent
    Overrides Starlight's default color variables.
    ============================================================ */
 
 /* ---- Dark mode (default): black background, white text ---- */
 :root {
-	/* Logo green accent */
-	--sl-color-accent-low: #16330a;
-	--sl-color-accent: #7ed957;
-	--sl-color-accent-high: #7ed957; /* logo green: title, links, buttons in dark mode */
+	/* Logo teal accent */
+	--sl-color-accent-low: #0b3b37;
+	--sl-color-accent: #2dd4bf;
+	--sl-color-accent-high: #2dd4bf; /* logo teal: title, links, buttons in dark mode */
 
 	/* Wider content area so the article uses the screen instead of leaving
 	   big empty margins (Starlight's default is a narrow 45rem). */
@@ -28,9 +28,9 @@
 
 /* ---- Light mode: white background, black text ---- */
 :root[data-theme='light'] {
-	--sl-color-accent-low: #e3f6d6;
-	--sl-color-accent: #2f7a12;
-	--sl-color-accent-high: #1d4d0b;
+	--sl-color-accent-low: #ccfbf1;
+	--sl-color-accent: #0f766e;
+	--sl-color-accent-high: #115e59;
 
 	--sl-color-white: #1a1a1a; /* used as primary text color in light mode */
 	--sl-color-gray-1: #2b2b2b;
@@ -168,12 +168,12 @@
 	}
 }
 
-/* ---- Main buttons ("Start learning"): logo green with black text, in light and dark mode ---- */
+/* ---- Main buttons ("Start learning"): logo teal with ink text, in light and dark mode ---- */
 .sl-link-button.primary,
 .sl-link-button.primary:hover {
-	background-color: #7ed957;
-	border-color: #7ed957;
-	color: #141414;
+	background-color: #2dd4bf;
+	border-color: #2dd4bf;
+	color: #0f172a;
 }
 .sl-link-button.primary:hover {
 	opacity: 0.9;

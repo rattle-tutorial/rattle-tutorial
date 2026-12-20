@@ -8,6 +8,9 @@ import { rehypeBaseLinks } from './src/plugins/rehype-base-links.mjs';
 // A local build uses the defaults.
 const site = process.env.SITE_URL || 'https://rattletutorial.org';
 const base = process.env.BASE_PATH || '/';
+// Absolute address of a file in public/, wherever the site is served.
+const publicUrl = (file) => new URL(`${base.replace(/\/+$/, '')}/${file}`, site).href;
+const publicPath = (file) => `${base.replace(/\/+$/, '')}/${file}`;
 
 // https://astro.build/config
 export default defineConfig({
@@ -21,7 +24,24 @@ export default defineConfig({
 		starlight({
 			title: 'Rattle Tutorial',
 			logo: { src: './src/assets/logo.svg', alt: 'Rattle Tutorial logo' },
+			favicon: '/favicon.svg',
 			customCss: ['./src/styles/custom.css'],
+			// Header: the RT∎ mark with the wordmark "rattle" (teal) "tutorial".
+			components: {
+				SiteTitle: './src/components/SiteTitle.astro',
+			},
+			head: [
+				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '48x48', href: publicPath('favicon-48.png') } },
+				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: publicPath('apple-touch-icon.png') } },
+				{ tag: 'meta', attrs: { name: 'theme-color', content: '#0f172a' } },
+				// The picture shown when a link to the site is shared.
+				{ tag: 'meta', attrs: { property: 'og:image', content: publicUrl('og-image.png') } },
+				{ tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
+				{ tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+				{ tag: 'meta', attrs: { property: 'og:image:alt', content: 'Rattle Tutorial: learn Rattle step by step, with contracts, proofs and real code' } },
+				{ tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+				{ tag: 'meta', attrs: { name: 'twitter:image', content: publicUrl('og-image.png') } },
+			],
 			// Collapsible category sections (each has an expand/collapse caret).
 			// Add lessons here as new pages appear in src/content/docs/.
 			sidebar: [
