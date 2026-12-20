@@ -147,7 +147,7 @@
 		display: none !important;
 	}
 	[data-has-sidebar][data-has-toc] .main-pane {
-		width: calc(100% - var(--sl-sidebar-width)) !important;
+		width: 100% !important;
 		--sl-content-margin-inline: auto;
 	}
 }
