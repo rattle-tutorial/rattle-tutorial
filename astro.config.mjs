@@ -27,6 +27,10 @@ export default defineConfig({
 			// New file names so browsers drop the cached old (green) icon. favicon.svg stays for anything that asks for it by name.
 			favicon: '/favicon-r.svg',
 			customCss: ['./src/styles/custom.css'],
+			// GitHub icon in the header, and an "Edit page" link under every page that opens its own .mdx file
+			// on GitHub (readers fork the repo and send a fix as a pull request).
+			social: [{ icon: 'github', label: 'Rattle Tutorial on GitHub', href: 'https://github.com/rattle-tutorial/rattle-tutorial' }],
+			editLink: { baseUrl: 'https://github.com/rattle-tutorial/rattle-tutorial/edit/main/' },
 			// Header: the "R in the code" mark (small version) with the wordmark "rattle" (coral) "tutorial".
 			components: {
 				SiteTitle: './src/components/SiteTitle.astro',
