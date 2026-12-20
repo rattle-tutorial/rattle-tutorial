@@ -1,14 +1,14 @@
 /* ============================================================
-   Rattle Tutorial: black & white theme with an amber accent
+   Rattle Tutorial: black & white theme with a coral accent
    Overrides Starlight's default color variables.
    ============================================================ */
 
 /* ---- Dark mode (default): black background, white text ---- */
 :root {
-	/* Amber accent */
-	--sl-color-accent-low: #3b2405;
-	--sl-color-accent: #f59e0b;
-	--sl-color-accent-high: #fbbf24; /* amber: title, links in dark mode */
+	/* Coral accent (the logo's coral) */
+	--sl-color-accent-low: #3a1d14;
+	--sl-color-accent: #ff7a59;
+	--sl-color-accent-high: #ffa58c; /* coral: links in dark mode */
 
 	/* Wider content area so the article uses the screen instead of leaving
 	   big empty margins (Starlight's default is a narrow 45rem). */
@@ -28,9 +28,9 @@
 
 /* ---- Light mode: white background, black text ---- */
 :root[data-theme='light'] {
-	--sl-color-accent-low: #fef3c7;
-	--sl-color-accent: #b45309;
-	--sl-color-accent-high: #92400e;
+	--sl-color-accent-low: #ffe8e0;
+	--sl-color-accent: #e8603f;
+	--sl-color-accent-high: #c2410c;
 
 	--sl-color-white: #1a1a1a; /* used as primary text color in light mode */
 	--sl-color-gray-1: #2b2b2b;
@@ -168,11 +168,11 @@
 	}
 }
 
-/* ---- Main buttons ("Start learning"): amber with dark text, in light and dark mode ---- */
+/* ---- Main buttons ("Start learning"): coral with dark text, in light and dark mode ---- */
 .sl-link-button.primary,
 .sl-link-button.primary:hover {
-	background-color: #f59e0b;
-	border-color: #f59e0b;
+	background-color: #ff7a59;
+	border-color: #ff7a59;
 	color: #1c1917;
 }
 .sl-link-button.primary:hover {

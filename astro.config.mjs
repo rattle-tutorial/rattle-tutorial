@@ -27,7 +27,7 @@ export default defineConfig({
 			// New file names so browsers drop the cached old (green) icon. favicon.svg stays for anything that asks for it by name.
 			favicon: '/favicon-r.svg',
 			customCss: ['./src/styles/custom.css'],
-			// Header: the "R in the code" mark (small version) with the wordmark "rattle" (amber) "tutorial".
+			// Header: the "R in the code" mark (small version) with the wordmark "rattle" (coral) "tutorial".
 			components: {
 				SiteTitle: './src/components/SiteTitle.astro',
 				// Light mode for first-time visitors; the theme switch still offers Dark and Auto.
