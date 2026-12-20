@@ -5,7 +5,7 @@ description: "How Rattle types carry contracts: ghost fields that state an invar
 
 import Quiz from '../../components/Quiz.astro';
 
-Functions have contracts, and so can types. The guide names two tools for that: "An invariant is a fact that verified code keeps true for every value of a type, and a model is the mathematical value that stands for it in contracts." An invariant lets every function that receives a value trust it. A model lets contracts talk about a value without showing its fields. This page starts with the guide's `Even` example and then looks at both ideas in real programs.
+Functions have contracts, and so can types. Rattle gives you two tools for that. An **invariant** is a fact that verified code keeps true for every value of a type. Think of the height bar at the entrance of a car park: every vehicle inside is under the limit, because each one was checked on the way in, so nobody inside has to measure again. A **model** is the mathematical value that stands for a value in contracts. Think of the balance on a bank statement: you see one number, not every entry behind it. This page starts with the guide's small `Even` example, then looks at both ideas in real programs.
 
 ## The Even example
 
@@ -38,28 +38,30 @@ impl Even {
 Take it one piece at a time.
 
 - `n: u8` is the one real field. It takes up memory and holds the number.
-- `ghost even: { n % 2 ≡ 0 }` is a **ghost field**. The guide says it "only exists in proofs". Where a normal field has a type, this one has a statement about the real fields: `n` is even. That statement is the invariant.
-- `impl Model for Even` says what contracts see. `ghost Value = { ℕ }` says, in the guide's words, "that contracts see an `Even` as a natural number".
-- `ghost Even = { λ n. n }` says how to get that number from the fields. The member is named after the struct, and the `λ` takes the fields in order. Here the number is just `n`.
+- `ghost even: { n % 2 ≡ 0 }` is a **ghost field**. It only exists in proofs: the running program never sees it. Where a normal field has a type, this one has a statement about the real fields: `n` divided by 2 leaves 0, so `n` is even. That statement is the invariant.
+- `impl Model for Even` says what contracts see. `ghost Value = { ℕ }` says contracts see an `Even` as a natural number.
+- `ghost Even = { λ n. n }` says how to get that number from the fields. The member is named after the struct, and its `λ` takes the fields in order. Here the number is just `n`.
 - Because of the model, `new` can say `result ≡ 0`. The result is an `Even`, but its contract sees a number.
 
-The guide adds that "this example leaves two goals, which the default tactic in the next section proves." You can predict where one of them comes from. Building `Even { n: 0 }` creates a value, so the invariant has to be shown for it: `0 % 2 ≡ 0`.
+The guide adds that this example "leaves two goals", which the default tactic proves. One of them is easy to predict: building `Even { n: 0 }` creates a value, so the invariant has to be shown for it. Here that means showing that 0 is even, which it is. The other is the `ensures`, as for any function. If `new` built `Even { n: 1 }` instead, the invariant's goal would be false. No proof could answer it, so the build would fail. The derivation README puts it plainly: a false goal usually means the code is wrong, or an invariant or a contract says too little.
 
 ## Invariants: who proves, who assumes
 
-The rule fits in one sentence from the guide: "Code that creates or modifies an `Even` has to prove it, and any code that has an `Even` can assume it." The contract reference fills in the details.
+The rule fits in one sentence from the guide: "Code that creates or modifies an `Even` has to prove it, and any code that has an `Even` can assume it." Back to the car park: the check happens at the entrance, and anyone inside can count on it. In Rattle, code that changes a value has to pass the check again.
 
-| Question | Answer from the contract reference |
+The contract reference fills in the details:
+
+| Question | Answer |
 |---|---|
-| What is it about? | "A ghost field is a claim about the real fields of its struct or variant". |
-| Which values meet it? | "Every value that proved code uses". |
-| When is it a goal? | "Where a value is built, and after a field has been written or lent mutably." |
-| When does a function learn it? | "When it uses a field". |
-| Can other crates see it? | It "is hidden from other crates if the fields are." |
+| What is it about? | The real fields of its struct or variant |
+| Which values meet it? | Every value that proved code uses |
+| When is it a goal? | Where a value is built, and after a field has been written or lent mutably |
+| When does a function learn it? | When it uses a field |
+| Can other crates see it? | No, not if the fields are hidden from them |
 
-One practical detail comes from the derivation README. The invariant is asked for "as late as possible, as `invariant_of-x`: just before a changed value is used whole." So inside a function you can break it for a moment, for example while updating two fields, as long as it holds again before the value is used as a whole.
+One practical detail comes from the derivation README. The invariant is asked for as late as possible, as a goal named `invariant_of-x`: "just before a changed value is used whole." So inside a function you may break it for a moment, for example while you update two fields one after the other, as long as it holds again before the value is used as a whole.
 
-Ghost fields can talk about values the code doesn't keep. The reference shows this with `Seen<T>`, "a snapshot that takes no space". From [docs/REFERENCE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md):
+Ghost fields can talk about values the code doesn't keep. The reference shows this with `Seen<T>`, a snapshot that takes no space. After `let before = Seen::of(&x)`, `before.1` is the value `x` had. From [docs/REFERENCE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md):
 
 ```rust
 #[derive(Drop)]
@@ -74,7 +76,7 @@ pub struct Countdown {
 
 ## Models: what contracts see
 
-A model is most useful when callers shouldn't depend on your fields. Here's a small counter from crate `a` of the `separate` program, [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt):
+A model is most useful when callers shouldn't depend on your fields. Here's a small counter from crate `a` of the `separate` program, [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt). First the type and its model:
 
 ```rust
 #[derive(Drop)]
@@ -87,7 +89,11 @@ impl Model for Tally {
     ghost Value = { ℕ };
     ghost Tally = { λ count. count };
 }
+```
 
+It's the same shape as `Even`, without the invariant. Contracts see a `Tally` as a natural number, and that number is the private field `count`. Now its methods, from the same file:
+
+```rust
 impl Tally {
     #[total]
     pub fn new(count: u8) -> Tally
@@ -105,19 +111,22 @@ impl Tally {
 }
 ```
 
-Look at `count`. Its contract says `result ≡ self.now`. `self` is a `&Tally`, so `self.now` is what it points to, and contracts see a `Tally` as a number. So the clause simply says "you get the tally's number back." The field `count` is private and never appears in a contract.
+- `new` promises `result ≡ count`: the tally you get back is the number you passed in.
+- `count` promises `result ≡ self.now`. `self` is a `&Tally`, so `self.now` is the value it points to, and contracts see that value as a number. So the clause says "you get the tally's number back."
 
-Crate `b` uses `Tally` in a function called `baseline`, and its doc comment says why that matters: "Its code depends on an inline body and two layouts of `a`, and its proof on none of them." The `separate` program's edit script even adds a private field to `Tally`, which changes the model's line from `λ count.` to `λ _ count.` and leaves the contracts alone.
+The field `count` is private, and it never appears in a contract. Crate `b` uses `Tally` in a function called `baseline`, and its doc comment says why that matters: "Its code depends on an inline body and two layouts of `a`, and its proof on none of them."
 
-A model can be any spec type. Crate `b` models its `Pair<T>` as `T × T`, and crate `c` models its `Tree` enum with one function per variant, pointing at a `data` type in its specs. [Rattle Specs](/specs/) walks through that tree.
+The `separate` program has an edit script that tests exactly this. One edit adds a private field `spare: u64` to `Tally`. It changes the model's line from `λ count.` to `λ _ count.`, where `_` skips the new field, and it fixes the line that builds a `Tally`. The contracts' text stays the same.
+
+A model doesn't have to be a number. Crate `b` models its `Pair<T>` as a pair, `T × T`. Crate `c` models its `Tree` enum with one function per variant, pointing at a `data` type in its specs. [Rattle Specs](/specs/) walks through that tree.
 
 :::caution[Fields go by position]
-The contract reference says "AnTT takes fields by position". A model's function "is one λ, like `λ low high. high - low`", and it has to spell each field in order, with its name or `_`. And since MIR, the compiler's internal form, lists public fields first, "a type with an `impl Model` must declare" its public fields first too. Reorder fields and you have to update the model.
+The contract reference says "AnTT takes fields by position". A model's function is one `λ` that spells each field in order, with its name or `_`. And since MIR, the compiler's internal form, lists public fields first, a type with an `impl Model` must declare its public fields first too. Reorder fields and you have to update the model.
 :::
 
 ## Ghost members on traits
 
-Traits can carry ghost members too. The reference says a trait's ghost members are names "which its clauses name and each impl defines". Here's the trait from crate `a`, in the same [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt):
+Traits can carry ghost members too: names that the trait's clauses use and that each impl defines. Here's a trait from crate `a`, in the same [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt):
 
 ```rust
 pub trait Score {
@@ -128,7 +137,11 @@ pub trait Score {
 }
 ```
 
-`value` is a function from a `Self` to a natural number, and it exists only in proofs. The contract of `score` says it returns that number. Each impl picks what `value` means. From [tests/programs/impl_trait/cards/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/impl_trait/cards/src/lib.rt):
+- `ghost value: { Self → ℕ }` declares a function from a `Self` to a natural number. It exists only in proofs.
+- The contract of `score` says it returns that number for the value behind `self`.
+- The trait doesn't say what `value` is. Each impl picks.
+
+Here's one impl, from [tests/programs/impl_trait/cards/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/impl_trait/cards/src/lib.rt):
 
 ```rust
 #[derive(Clone, Copy)]
@@ -145,11 +158,13 @@ impl Score for Card {
 }
 ```
 
-The impl's `score` has no `ensures` of its own. It doesn't need one: the contract reference says "a method's clauses are its trait's, and an impl adds only when it ends and what it does." The impl only has to prove that returning `self.rank` meets the trait's promise, given its own `value`. Generic code can then rely on `value` without knowing the type. That's how `best<T: Score>` in crate `a` promises `specs.larger (T-Score.value x.now) (T-Score.value y.now)`.
+A card's value is its rank. Notice that the impl's `score` has no `ensures` of its own. It doesn't need one: the contract reference says "a method's clauses are its trait's, and an impl adds only when it ends and what it does." So the impl only has to prove that returning `self.rank` meets the trait's promise, given its own `value`.
+
+Generic code can then rely on `value` without knowing the type. That's how `best<T: Score>` in crate `a` promises `specs.larger (T-Score.value x.now) (T-Score.value y.now)`: the larger of the two values, whatever `T` turns out to be.
 
 ## Hiding the inside
 
-Put invariants and models together and a library can hide its whole representation. The programs README describes the `set` program as "a search tree with an invariant, and a client that sees neither that nor its fields." Here's the client. From [tests/programs/set/app/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/set/app/src/main.rt):
+Put invariants and models together and a library can hide its whole representation. The programs README describes the `set` program as "a search tree with an invariant, and a client that sees neither that nor its fields." Here's the client, from [tests/programs/set/app/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/set/app/src/main.rt):
 
 ```rust
 //! It is proved from `Tree`'s contracts, which have neither its fields nor its invariant.
@@ -172,15 +187,15 @@ fn finds_what_it_added(it: &mut Named, key: u8) -> bool
 }
 ```
 
-The client proves that a key it just inserted is found again. It knows nothing about nodes, ordering or balance. The `tree` crate's specs describe sets in plain terms instead: a record `Set` with a membership test `has` and a `size`, and a statement `Adds` that relates a set before and after a key is added. The search tree's invariant stays inside its own crate.
+The client proves that a key it has just inserted is found again. It knows nothing about nodes, ordering or balance. The `tree` crate's specs describe sets in plain terms instead: a record `Set` with a membership test `has` and a `size`, and a statement `Adds` that relates a set before and after a key is added. The search tree's invariant stays inside its own crate.
 
-One more rule if you write generic types: a ghost field that mentions the values of a type parameter needs an extra proof, `X-is_parametric`, in `Invariants.antt`. The contract reference explains why in its "Invariants" section.
+One more rule if you write generic types. A ghost field that mentions the values of a type parameter, as `length items` would, needs an extra proof named `X-is_parametric` in `Invariants.antt`. The contract reference explains why in its "Invariants" section.
 
 ## Recap
 
 - An invariant is a `ghost` field: a statement about the real fields that exists only in proofs.
 - Code that builds or changes a value proves the invariant, and code that has the value may assume it.
-- `impl Model` gives a type a mathematical value for contracts, with `ghost Value` and one `λ` per struct or variant.
+- `impl Model` gives a type a mathematical value for contracts, with `ghost Value` and one `λ` that names the fields in order.
 - A model hides fields, so callers' proofs don't depend on your layout.
 - Traits can have ghost members that their clauses use and each impl defines.
 
@@ -200,8 +215,8 @@ Next up: [Rattle IO Contracts](/io-contracts/).
 		answerIndex: 1,
 	},
 	{
-		question: "What does impl Model give a type?",
-		options: ["A destructor", "A default value", "The mathematical value that stands for it in contracts"],
+		question: "Tally gets a new private field. What has to change in its model?",
+		options: ["Nothing at all", "Every contract that mentions a Tally", "The λ, which must name or skip each field in order"],
 		answerIndex: 2,
 	},
 ]} />

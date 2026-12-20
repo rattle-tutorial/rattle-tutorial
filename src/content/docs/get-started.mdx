@@ -1,15 +1,17 @@
 ---
 title: Rattle Get Started
-description: "What you need to build Rattle from source, the bootstrap command, the first two commands to run, and how long each step takes according to the README."
+description: "What you need to build Rattle from source, what the bootstrap does and how long it takes, and the first two commands to run once it is built."
 ---
 
 import Quiz from '../../components/Quiz.astro';
 
-Getting Rattle running takes a specific kind of machine and a fair amount of waiting. This page lists what you need, how to build the compiler from source, and the first two commands to run once it's built. The times all come from the README, so you can plan around them.
+Getting Rattle running is closer to building a compiler than to installing an app. There's no installer and no download of a ready-made binary. You need one kind of machine, a few tools, and an afternoon of waiting while the compiler builds itself from source.
+
+This page lists what you need, explains what the build is doing while you wait, and walks through the first two commands to run once it's done. All the times come from the README, so you can plan around them.
 
 ## What you need
 
-Rattle only runs on one platform: x86-64 Linux. There's no Windows or macOS version. The README lists these requirements:
+Rattle runs on one platform only: x86-64 Linux. There's no Windows or macOS version. The README lists these requirements:
 
 | Need | Where the README asks for it |
 |---|---|
@@ -27,13 +29,15 @@ A few of these need a word of explanation.
 
 **AVX2** is an extension to the x86-64 instruction set. Check that your processor supports it before you start a build that runs for hours.
 
-**Bazel** is the build tool that Rattle uses in place of something like Cargo. **Bazelisk** is a small launcher that runs the right Bazel version for a project. The README asks you to install it under the name `bazel`, so the commands on these pages work as written.
+**Bazel** is the build tool that Rattle uses where Rust would use Cargo. **Bazelisk** is a small launcher that runs the right Bazel version for a project. The README asks you to install it under the name `bazel`, so the commands on these pages work as written.
 
-**The x86 model** sits in its own folder in the same repository. When you clone the repository, you get the `rattle/` and `x86-model/` folders side by side, which is what `../x86-model` means when you're inside `rattle/`.
+**The x86 model** sits in its own folder of the same repository. When you clone it, you get `rattle/` and `x86-model/` side by side, which is what `../x86-model` means when you're inside `rattle/`.
+
+**The memory numbers differ** because building the compiler is the heavy job. Using it afterwards needs 16 GiB. Building it needs 32.
 
 ## Building the compiler
 
-The Rattle compiler is written in Rattle. So something else has to compile it first. That something is AnTT, which can run programs as well as check proofs. This process is called **bootstrapping**, and it means you can build the whole toolchain from source without downloading a prebuilt Rattle binary.
+Rattle's compiler is written in Rattle. That's the old chicken-and-egg problem: something else has to compile it the first time. Here that something is AnTT, which can run programs as well as check proofs. This process is called **bootstrapping**, and it means you can build the whole toolchain from source without a prebuilt Rattle binary.
 
 From the `rattle/` folder, run these two lines:
 
@@ -46,20 +50,25 @@ From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/RE
 
 The first line steps into the `antt/` folder and adds a Rust target that builds against musl, a small C library. The parentheses run it in a subshell, so you end up back in `rattle/` afterwards. The second line starts the bootstrap itself.
 
-Here's what the bootstrap does, in the README's order:
+The bootstrap's own README lists its stages. Each one builds the next:
 
-1. It builds AnTT with Cargo.
-2. It uses AnTT to build a first compiler.
-3. It rebuilds the compiler with itself four times, checking that the last two builds match byte for byte.
+| Stage | Built by | Result |
+|---|---|---|
+| 0 | Cargo | AnTT |
+| 1 | AnTT | A slow compiler without the prover |
+| 2 | Stage 1 | The full compiler |
+| 3 | Stage 2 | A dev build, which is fast enough to run O3 |
+| 4 | Stage 3 | An O3 build |
+| 5 | Stage 4 | Another O3 build, which must match stage 4 byte for byte |
 
-The finished compiler is `build/rattle`. Plan for **four to six hours on 12 cores with 32 GiB of memory**.
+"O3" is the optimized release build. Stage 5 is a self-check: the O3 compiler rebuilds itself, and the result has to match the previous O3 build byte for byte. The finished compiler lands in `build/rattle`. Plan for **four to six hours on 12 cores with 32 GiB of memory**.
 
 Two things the README warns about, so they don't worry you. "A healthy run can be silent for an hour." It also "prints a harmless note that some functions aren't compiled." Neither means the build is stuck or broken.
 
 If you later edit the compiler or the logic, you don't need to start from zero. `./bootstrap.sh build/rattle` rebuilds from your existing compiler, which the README says takes about 45 minutes.
 
 :::note[The compiler binary itself isn't verified]
-The backend's source code is verified, but the `rattle` executable you run isn't. The README explains why: it "statically links AnTT and we build it without checking proofs." That's part of what the threat model calls the trusted base.
+The backend's source code is verified, but the `rattle` executable you run isn't. The README explains why: it statically links AnTT, and it's built without checking proofs. That's part of what the threat model calls the trusted base. To avoid trusting the binary to check its own backend, the backend's proofs can also be rechecked with AnTT alone.
 :::
 
 ## Your first two commands
@@ -73,11 +82,13 @@ bazel test //tests/runner/stack:stack_test    # run a crate's #[test] functions
 
 From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md), lines 34 and 35.
 
-The `//tests/programs/cat` part is a Bazel label. `//` means the root of the module, here the `rattle/` folder. What follows is the path to a folder with a `BUILD.bazel` file in it. After a colon comes the name of one target in that file, as in `:stack_test`. With no colon, Bazel takes the target named after the folder, here `cat`.
+The `//tests/programs/cat` part is a **Bazel label**, the name of something Bazel can build. `//` means the root of the module, here the `rattle/` folder. What follows is the path to a folder with a `BUILD.bazel` file in it. After a colon comes the name of one target in that file, as in `:stack_test`. With no colon, Bazel takes the target named after the folder, here `cat`.
 
-**The first command** builds the `cat` program, proves it, and runs it. `bazel run` does the build first and only runs the program if the build succeeds. The program's own comment says it "Copies its input to its output." So the word `hello` that `echo` pipes in is what it should copy out.
+**The first command** builds the `cat` program, proves it, and runs it. `bazel run` does the build first and only runs the program if the build succeeds. The program's own doc comment says it "Copies its input to its output." So the word `hello` that `echo` pipes in is what it should copy out. Unlike `hello`, which you'll meet on the next page, `cat` has contracts about the system calls it makes.
 
-This first build has extra work to do. The README says it "checks the logic and standard library, which takes about 5 minutes on 12 cores."
+This first build has extra work to do. The README says it "checks the logic and standard library, which takes about 5 minutes on 12 cores." The logic is the `logic/` folder: the meaning of MIR and the rules for reasoning about programs, written as AnTT libraries.
+
+## The tests behind the second command
 
 **The second command** builds a small library crate called `stack` and runs its tests. Its `BUILD.bazel` defines two rules, the library and the test runner:
 
@@ -96,7 +107,50 @@ rattle_test(
 
 From [tests/runner/stack/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/BUILD.bazel), lines 8 to 17.
 
-`rattle_test` points at the crate with `crate = ":stack"`. The crate has four `#[test]` functions, in `src/lib.rt` and `src/tests.rt`. The test runner's README says each test "runs in a process of its own, so an abort or a timeout fails only that test." The tests are also proved, like any other function, every time the crate is built.
+`rattle_library` names the crate `stack` and lets it use the standard library. `rattle_test` points at that crate with `crate = ":stack"`, the colon meaning "in this same file".
+
+The tests themselves look like Rust tests. Here's a helper the crate defines for them:
+
+```rust
+#[cfg(test)]
+pub fn check(condition: bool) {
+    if !condition {
+        abort();
+    }
+}
+```
+
+From [tests/runner/stack/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/src/lib.rt), lines 14 to 19.
+
+`#[cfg(test)]` means the function exists only in test builds. If the condition is false, `check` aborts the process, which fails the test. And here's the simplest test that uses it:
+
+```rust
+#[test]
+fn starts_empty() {
+    let stack: Stack<u8> = Stack::new();
+    check(stack.is_empty());
+}
+```
+
+From [tests/runner/stack/src/tests.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/src/tests.rt), lines 6 to 10.
+
+It makes a new, empty stack of bytes and checks that it says it's empty. The test runner's README says a test "passes if it returns", and that each one "runs in a process of its own, so an abort or a timeout fails only that test."
+
+The crate has four tests in all. The test runner's own check compares the crate's report with a file named `report.txt`, which holds the report it expects:
+
+Output:
+
+```text
+ok      stack::joins_threads
+ok      stack::tests::starts_empty
+ok      stack::tests::reads_private_fields
+ok      stack::tests::nested::calls_both_impls_through_dyn
+4 passed, 0 failed
+```
+
+From [tests/runner/stack/report.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/report.txt).
+
+Each line names a test by its module path. `stack::joins_threads` sits in `src/lib.rt`, and the other three are in the `tests` module from `src/tests.rt`, one of them in a module nested inside it. There's a twist compared with Rust: the tests are also proved, like any other function, every time the crate is built. A test with undefined behavior fails the build before it ever runs.
 
 ## What success looks like
 
@@ -105,7 +159,7 @@ Don't expect a stream of messages about proofs. The reference says "A proved bui
 When a proof is missing or wrong, the build fails. The guide says it then "prints each open goal along with what is known at that point in the code."
 
 :::tip[Trust the exit status]
-The reference warns that the last good executable can stay on disk after a build that fails. So the presence of a file proves nothing. Go by Bazel's exit status: 0 means the build, and its proofs, passed.
+The reference warns that the last good executable can stay on disk after a build that fails. So a file being there proves nothing. Go by Bazel's exit status: 0 means the build, and its proofs, passed.
 :::
 
 ## Optional: the full test suite
@@ -119,18 +173,18 @@ bazel test //compiler:proved //compiler:verdicts   # the compiler's own proofs
 
 From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md), lines 69 and 70.
 
-These take about 90 and 45 minutes on 12 cores. The README says to allow 32 GiB of memory and 100 GB of disk.
+`//...` is Bazel's way of saying "every target under this folder". These take about 90 and 45 minutes on 12 cores. The README says to allow 32 GiB of memory and 100 GB of disk.
 
 :::caution[Use a sandbox]
-"The tests run unverified programs, so we recommend running them in a sandbox." A sandbox here means an isolated machine or container that can't touch your own files. Take that advice seriously: an unverified program has none of Rattle's guarantees.
+The README recommends running these tests in a sandbox, because "The tests run unverified programs". A sandbox here means an isolated machine or container that can't touch your own files. Take that advice seriously: an unverified program has none of Rattle's guarantees.
 :::
 
 ## Recap
 
 - Rattle needs x86-64 Linux with AVX2, 16 GiB of memory (32 GiB to build the compiler), about 10 GB of disk, `gcc` and Bazelisk installed as `bazel`.
-- `./bootstrap.sh` builds the compiler from source through AnTT in four to six hours, and leaves it at `build/rattle`.
+- `./bootstrap.sh` builds the compiler through AnTT in six stages, in four to six hours, and leaves it at `build/rattle`.
 - `echo hello | bazel run //tests/programs/cat` proves and runs a first program; the first build takes about 5 minutes.
-- `bazel test //tests/runner/stack:stack_test` runs a crate's `#[test]` functions.
+- `bazel test //tests/runner/stack:stack_test` runs four `#[test]` functions, which are also proved on every build.
 - A passing proved build usually prints nothing, so go by the exit status.
 
 Next up: [Rattle Hello World](/hello-world/).
@@ -145,8 +199,8 @@ Next up: [Rattle Hello World](/hello-world/).
 			answerIndex: 1,
 		},
 		{
-			question: "According to the README, how long does bootstrapping take on 12 cores with 32 GiB of memory?",
-			options: ["About 5 minutes", "About 45 minutes", "Four to six hours"],
+			question: "What does the last stage of the bootstrap check?",
+			options: ["That every test passes", "That the proofs of the library check", "That two O3 builds match byte for byte"],
 			answerIndex: 2,
 		},
 		{
@@ -162,4 +216,5 @@ Next up: [Rattle Hello World](/hello-world/).
 - [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md): requirements, the bootstrap, the first commands and the test suite
 - [Bootstrapping](https://github.com/anthropics/rattle/blob/main/rattle/bootstrap/README.md): each stage of the bootstrap and what it trusts
 - [Running tests](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/README.md): how `#[test]` functions are run and proved
+- [tests/runner/stack/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/src/lib.rt): the crate behind the second command, with tests in every place that allows them
 - [tests/programs/cat/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/src/main.rt): the program behind the first command, with its contracts about IO

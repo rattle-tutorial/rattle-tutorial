@@ -5,7 +5,67 @@ description: "A tour of the 26 ordinary Rust programs in Rattle's first_programs
 
 import Quiz from '../../components/Quiz.astro';
 
-The Rattle repo has a folder of 26 small programs called `first_programs`. They're ordinary Rust: bank accounts, mazes, a to-do list, a bowling scorer. Their README says "The only edit is each one's first line, `#![dialect(Rust)]`." So they're the easiest Rattle code to read, and they show what the Rust dialect gives you before you write a single proof.
+The Rattle repo has a folder of 26 small programs called `first_programs`. They're ordinary Rust: bank accounts, fractions, a maze, a to-do list, a bowling scorer. Think of them as worked examples with the answers printed at the back of the book: each program comes with the exact text it should print. The only change the repo made to each one is its first line, `#![dialect(Rust)]`, so they're the easiest Rattle code to read, and they show what the [Rust dialect](/rust-dialect/) gives you before you write a single proof.
+
+## What a first program looks like
+
+Start with a three-line function from `fraction_arithmetic`, a program that adds and multiplies fractions:
+
+[tests/first_programs/fraction_arithmetic/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/fraction_arithmetic/src/main.rt), lines 15 to 17
+
+```rust
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 { a.abs() } else { gcd(b, a % b) }
+}
+```
+
+`gcd` finds the greatest common divisor: the largest number that divides both `a` and `b`. It uses Euclid's trick. If `b` is zero, the answer is `a`, made positive with `.abs()`. Otherwise it calls itself with `b` and the remainder `a % b`, and each call works on smaller numbers until the remainder is zero. For 6 and 8 the answer is 2.
+
+The `%` is where the dialect matters. In plain Rattle it would need a proof that `b` isn't zero. In the dialect it's a check that panics if `b` is zero, and the `if` makes sure that never happens.
+
+The function that builds a fraction uses `gcd` to reduce it:
+
+[tests/first_programs/fraction_arithmetic/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/fraction_arithmetic/src/main.rt), lines 20 to 27
+
+```rust
+    fn new(num: i64, den: i64) -> Self {
+        assert!(den != 0, "denominator must not be zero");
+        let divisor = gcd(num, den) * den.signum();
+        Self {
+            num: num / divisor,
+            den: den / divisor,
+        }
+    }
+```
+
+- `assert!` panics, with that message, if the denominator is zero.
+- `den.signum()` is `-1` for a negative number and `1` for a positive one. Multiplying by it moves a minus sign from the bottom of the fraction to the top.
+- Dividing both parts by `divisor` reduces the fraction. So `Fraction::new(6, 8)` stores 3/4, and `Fraction::new(5, -6)` stores -5/6.
+
+Here's the start of `main`, which uses both:
+
+[tests/first_programs/fraction_arithmetic/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/fraction_arithmetic/src/main.rt), lines 60 to 65
+
+```rust
+fn main() {
+    let a = Fraction::new(3, 4);
+    let b = Fraction::new(5, -6);
+    println!("{a} + {b} = {}", a + b);
+    println!("{a} * {b} = {}", a * b);
+    println!("Is 6/8 the same as {a}? {}", Fraction::new(6, 8) == a);
+```
+
+The `+` and `*` call the file's `Add` and `Mul` impls (lines 34 to 48), which build their answers with `Fraction::new`, so every result comes out reduced. `{a}` prints through the `Display` impl (lines 50 to 58). The `==` compares the two fields, and since 6/8 was stored as 3/4, it's `true`. These are the first three lines of the repo's expected output, from [tests/first_programs/fraction_arithmetic/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/fraction_arithmetic/expected.txt):
+
+Output:
+
+```text
+3/4 + -5/6 = -1/12
+3/4 * -5/6 = -5/8
+Is 6/8 the same as 3/4? true
+```
+
+There's nothing here a Rust developer hasn't seen before. That's the point of the folder.
 
 ## What's in each folder
 
@@ -17,15 +77,15 @@ Every program lives in `tests/first_programs/<name>/` with three files:
 | `expected.txt` | What the program should print. |
 | `BUILD.bazel` | The build rule, which ties the program to its expected output. |
 
-Here's the build file for `bank`:
+Here's the build file for `fraction_arithmetic`:
 
-[tests/first_programs/bank/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/BUILD.bazel)
+[tests/first_programs/fraction_arithmetic/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/fraction_arithmetic/BUILD.bazel)
 
 ```python
 load("//tests:defs.bzl", "program_test")
 
 program_test(
-    name = "bank",
+    name = "fraction_arithmetic",
     output = "expected.txt",
     deps = ["//library/std"],
 )
@@ -33,7 +93,7 @@ program_test(
 
 `program_test` is the repo's own rule for these tests. `output` names the file with the expected output, and `deps` says the program uses the standard library.
 
-The README adds one warning: "Don't regenerate `expected.txt` with the compiler that it tests." The reason is simple once you see it. If you made the expected output with the same compiler you're testing, a compiler bug would end up in the expected file, and the test would agree with the bug.
+The folder's README adds one warning: don't regenerate `expected.txt` with the compiler that it tests. The reason is simple once you see it. If the expected output came from the same compiler you're testing, a compiler bug would end up in the expected file, and the test would agree with the bug.
 
 ## The 26 programs
 
@@ -70,13 +130,52 @@ Three of them get a page of their own here: [bank](/example-bank/), [word_freque
 
 ## What "a verdict with no contract" means
 
-The README's key sentence is this: "Each gets a verdict with no contract and no proof by hand." Take it a piece at a time.
+Here's a seven-line function from `prime_explorer`:
+
+[tests/first_programs/prime_explorer/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/prime_explorer/src/main.rt), lines 56 to 62
+
+```rust
+fn classify(n: u64) -> Kind {
+    match (1..n).filter(|d| n % d == 0).sum::<u64>() {
+        sum if sum == n => Kind::Perfect,
+        sum if sum > n => Kind::Abundant { excess: sum - n },
+        _ => Kind::Deficient,
+    }
+}
+```
+
+`(1..n)` runs through every number from 1 up to, but not including, `n`. The `filter` keeps the ones that divide `n` exactly, and `sum` adds them up. Then the `match` sorts `n` into one of three kinds. If its divisors add up to exactly `n`, it's perfect: 1 + 2 + 4 + 7 + 14 is 28. If they add up to more, it's abundant, and `excess` records by how much. Anything else is deficient. The `if` after each pattern is a guard, an extra condition the arm needs before it matches.
+
+`main` calls it for five numbers, printing each one's prime factors next to its kind:
+
+[tests/first_programs/prime_explorer/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/prime_explorer/src/main.rt), lines 76 to 79
+
+```rust
+    for n in [28, 97, 360, 496, 1001] {
+        let factors: Vec<String> = Factors::of(n).map(|f| f.to_string()).collect();
+        println!("{n:>4} = {} ({:?})", factors.join(" x "), classify(n));
+    }
+```
+
+`Factors` is an iterator defined earlier in the file (lines 23 to 47) that yields the prime factors, smallest first. `{n:>4}` right-aligns the number in four columns, and `{:?}` prints the `Kind` with its derived `Debug` format. These are lines 4 to 8 of the repo's expected output, from [tests/first_programs/prime_explorer/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/prime_explorer/expected.txt):
+
+Output:
+
+```text
+  28 = 2 x 2 x 7 (Perfect)
+  97 = 97 (Deficient)
+ 360 = 2 x 2 x 2 x 3 x 3 x 5 (Abundant { excess: 450 })
+ 496 = 2 x 2 x 2 x 2 x 31 (Perfect)
+1001 = 7 x 11 x 13 (Deficient)
+```
+
+Now notice what `classify` doesn't have. Nothing in the code says that it returns the right kind. That's normal in Rust, and it's exactly the situation the folder's README describes: "Each gets a verdict with no contract and no proof by hand." Take that a piece at a time.
 
 - A **contract** is a precise statement of what a function needs from its caller and what it gives back. None of these programs has one.
-- **No proof by hand** means nobody wrote anything in a `proofs/` folder. In the dialect, no operator, cast or index leaves a goal, so the compiler can handle the rest by itself.
+- **No proof by hand** means nobody wrote anything in a `proofs/` folder. In the dialect, no operator, cast or index leaves a goal, so there's nothing left for a person to prove.
 - A **verdict** is what a proved build gives you: the checked executable and the facts proved about it.
 
-With no contract, the only fact left is safety. The README goes straight on: "So the verdict says only that the program is safe: it may panic, run forever or print anything." Safe here means no undefined behavior, for any input: no use of freed memory, no write past the end of a buffer.
+With no contract, the only fact left is safety. The README says it directly: "So the verdict says only that the program is safe: it may panic, run forever or print anything." Safe here means no undefined behavior, for any input. The `sum - n` in `classify` is a good example. The guard `sum > n` keeps it from going below zero, but nothing proves that. Had the guard been wrong, the subtraction would have panicked, and the verdict would still hold.
 
 :::note[Two separate checks]
 The verdict covers safety. Whether the output is right is what `expected.txt` is for. Keep the two apart in your head: a program can pass one and fail the other.
@@ -84,7 +183,27 @@ The verdict covers safety. Whether the output is right is what `expected.txt` is
 
 ## Six of them panic
 
-The README names them: `bowling_night`, `dungeon_crawl`, `grocery_receipt`, `matrix_product`, `meter_ring_buffer` and `weekly_timesheet`. They're the six whose build file has an extra line:
+Here's how the knight attacks in `dungeon_crawl`:
+
+[tests/first_programs/dungeon_crawl/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/dungeon_crawl/src/main.rt), lines 35 to 39
+
+```rust
+    fn strike(&self, target: &mut Fighter) {
+        let damage = (self.attack - target.armor).max(1);
+        target.health = target.health.saturating_sub(damage);
+        println!("  {} hits {} for {damage} ({} left)", self.name, target.name, target.health);
+    }
+```
+
+Line by line:
+
+1. `damage` is the attacker's attack minus the target's armor, and `.max(1)` makes sure every hit does at least 1.
+2. `saturating_sub` takes the damage off the target's health but stops at zero instead of going below it.
+3. `println!` reports the hit and the health that's left.
+
+Look closely at line 1. The health uses `saturating_sub`, but the damage uses a plain `-`, and all the fields are `u32`, which can't hold a negative number. If the target's armor is bigger than the attacker's attack, that subtraction overflows. In the dialect, the overflow panics before `.max(1)` ever runs.
+
+`dungeon_crawl` is one of six first programs that end in a panic. The README names them: `bowling_night`, `dungeon_crawl`, `grocery_receipt`, `matrix_product`, `meter_ring_buffer` and `weekly_timesheet`. They're the six whose build file has an extra line:
 
 [tests/first_programs/bowling_night/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bowling_night/BUILD.bazel)
 
@@ -99,12 +218,12 @@ program_test(
 )
 ```
 
-`status = PANICKED` records that this program is expected to end in a panic. Each one prints part of its output and then stops. You can find the reason by reading the code next to the last line of `expected.txt`:
+`status = PANICKED` records that this program is expected to end in a panic. Each one prints part of its output and then stops. You can find the reason by reading the code next to the last line of its `expected.txt`:
 
 | Program | Last line it prints | What goes wrong next |
 |---|---|---|
 | `bowling_night` | `PIN PUSHERS knocked down 90 pins` | The last sheet runs out of rolls in the tenth frame, so `rolls[i + 2]` is out of bounds |
-| `dungeon_crawl` | `Knight hits Giant Slug for 11 (9 left)` | A `u32` subtraction goes below zero (see below) |
+| `dungeon_crawl` | `Knight hits Giant Slug for 11 (9 left)` | The `u32` subtraction in `strike` goes below zero |
 | `grocery_receipt` | `HILLTOP GROCER` | `"light bulbs, 4, 1.99"` has no category, so `fields[3]` is out of bounds |
 | `matrix_product` | `Cannot multiply: 3 columns do not match 2 rows` | `transpose` makes its result the wrong shape, so a write goes out of bounds |
 | `meter_ring_buffer` | `average 194.0 L, peak on Sat` | Sunday's 175 minus Saturday's 240 goes below zero in a `u32` |
@@ -112,37 +231,43 @@ program_test(
 
 None of these bugs gets in the way of the verdict. All six are proved safe anyway.
 
-## A closer look at `dungeon_crawl`
+## Following one panic to its line
 
-Here's the knight's attack:
+Back to `dungeon_crawl`. The fourth monster is made in `main`:
 
-[tests/first_programs/dungeon_crawl/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/dungeon_crawl/src/main.rt)
-
-```rust
-    fn strike(&self, target: &mut Fighter) {
-        let damage = (self.attack - target.armor).max(1);
-        target.health = target.health.saturating_sub(damage);
-        println!("  {} hits {} for {damage} ({} left)", self.name, target.name, target.health);
-    }
-```
-
-The `.max(1)` is there so every hit does at least 1 damage. Health uses `saturating_sub`, which stops at zero. But the damage line uses a plain `-`, and the fields are `u32`. Now look at the fourth monster, made in `main` of the same file, [tests/first_programs/dungeon_crawl/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/dungeon_crawl/src/main.rt):
+[tests/first_programs/dungeon_crawl/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/dungeon_crawl/src/main.rt), line 66
 
 ```rust
         Fighter::new("Giant Slug", 20, 4, 0),
 ```
 
-The arguments are name, health, attack and armor, so the slug attacks with 4. By room 4 the knight's armor has grown to 5. These are the last lines of the repo's expected output, from [tests/first_programs/dungeon_crawl/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/dungeon_crawl/expected.txt):
+The arguments are name, health, attack and armor, so the slug attacks with 4. Each room is a loop like this:
+
+[tests/first_programs/dungeon_crawl/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/dungeon_crawl/src/main.rt), lines 70 to 77
+
+```rust
+    for (room, mut monster) in monsters.into_iter().enumerate() {
+        println!("Room {}: {} blocks the way!", room + 1, monster.name);
+        while hero.is_alive() && monster.is_alive() {
+            hero.strike(&mut monster);
+            if monster.is_alive() {
+                monster.strike(&mut hero);
+            }
+        }
+```
+
+The knight hits first. If the monster survives, it hits back, and the two take turns until one falls. The knight starts with armor 2 (line 60), and line 85 adds 1 after each room, so in room 4 his armor is 5. These are the last two lines of the repo's expected output, from [tests/first_programs/dungeon_crawl/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/dungeon_crawl/expected.txt):
 
 Output:
 
 ```text
-  Level up! Armor: 5, bag: [Gold(7), Gold(20)]
 Room 4: Giant Slug blocks the way!
   Knight hits Giant Slug for 11 (9 left)
 ```
 
-Then the slug strikes back, and `4 - 5` can't be a `u32`. In the dialect, integer overflow panics, and a panic aborts. The `.max(1)` never runs. In plain Rattle, that `-` would leave a goal: a proof that the result can't go below zero. This game shows that it can. That's the trade the dialect makes: no proofs to write, and no promise beyond safety.
+The slug has 9 health left, so it strikes back, and its damage line computes `4 - 5`. That can't be a `u32`, so the program panics and the output stops there.
+
+In plain Rattle, that `-` would leave a goal: a proof that the result can't go below zero. This game shows that it can. That's the trade the dialect makes: no proofs to write, and no promise beyond safety.
 
 ## Recap
 
@@ -178,7 +303,7 @@ Next up: [Example: Bank Account](/example-bank/).
 ## Read more
 
 - [The first programs' README](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/README.md): the two short paragraphs this page is built on
+- [tests/first_programs/fraction_arithmetic/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/fraction_arithmetic/src/main.rt): the whole fraction program, with its `Add`, `Mul` and `Display` impls
 - [tests/first_programs/dungeon_crawl/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/dungeon_crawl/src/main.rt): the whole game, with the subtraction that panics
-- [tests/first_programs/dungeon_crawl/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/dungeon_crawl/expected.txt): the output up to the point where it stops
 - [The dialect's README](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md): the rules these programs are compiled under
 - [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): "Starting without proofs", which uses `word_frequency` as its example

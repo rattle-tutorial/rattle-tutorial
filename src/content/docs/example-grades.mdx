@@ -5,161 +5,9 @@ description: "A walk through Rattle's grades example: parsing messy input with O
 
 import Quiz from '../../components/Quiz.astro';
 
-`grades` reads a small block of text with students' test scores, throws away the lines it can't understand and prints a sorted report. It's one of the [first programs](/first-programs/). The interesting part is the parsing: the input has a broken line and a missing score on purpose, and the program deals with both using nothing more than `Option`. This page reads the full program in six parts.
+`grades` reads six lines of text with students' test scores and throws away the lines it can't understand. For each student who's left, it works out the average score and a letter grade, then prints a report sorted by grade, with the A students at the top. It finishes by naming the honor roll and the first student who needs help. The input has a broken line and a missing score on purpose, and the program deals with both using nothing more than `Option`. It's one of the [first programs](/first-programs/), so it's ordinary Rust in the [Rust dialect](/rust-dialect/).
 
-## Grades as an enum
-
-[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt)
-
-```rust
-#![dialect(Rust)]
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Grade {
-    A,
-    B,
-    C,
-    F,
-}
-```
-
-`#![dialect(Rust)]` turns on the Rust dialect, as in every first program.
-
-`Grade` has four variants and a long list of derives:
-
-- `Debug` lets `{:?}` print a grade as `A`, `B` and so on. The report uses that.
-- `Clone` and `Copy` make a `Grade` cheap to pass around. A `Copy` value is duplicated with a plain memory copy, so using one never moves it away.
-- `PartialEq` and `Eq` give you `==`.
-- `PartialOrd` and `Ord` give you `cmp`, which the sort uses. The output lists the A students first, so the derived order follows the order the variants are written in.
-
-In the dialect, these comparison derives are the loose versions from `std::lang::rust`. Plain Rattle's `Ord` comes with laws, such as the order being transitive. The dialect's has none, and the dialect's README says its sorting is "proved only safe".
-
-## Students, and reading a line
-
-[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt)
-
-```rust
-#[derive(Debug)]
-struct Student {
-    name: String,
-    scores: Vec<u32>,
-}
-
-impl Student {
-    fn parse(line: &str) -> Option<Student> {
-        let (name, rest) = line.split_once(':')?;
-        let scores: Vec<u32> = rest.split(',').filter_map(|s| s.trim().parse().ok()).collect();
-        if scores.is_empty() {
-            return None;
-        }
-        Some(Student { name: name.trim().to_owned(), scores })
-    }
-```
-
-A `Student` has a name and a list of scores. `parse` turns one line such as `"Priya: 93, 88, 97"` into a `Student`, or gives back `None` if it can't.
-
-Each line of `parse` does one job:
-
-1. `line.split_once(':')?` splits at the first colon. If there's no colon, `split_once` returns `None`, and the `?` returns `None` from `parse` right away. That's how the broken line gets skipped.
-2. `rest.split(',')` cuts the scores apart. For each piece, `s.trim().parse()` tries to read a number. The type `u32` comes from the `Vec<u32>` on the left, so you don't have to write it again.
-3. `.ok()` turns the parse's `Result` into an `Option`, and `filter_map` keeps only the `Some` values. A score that isn't a number, like `absent`, simply disappears.
-4. If no scores are left, the line is skipped too.
-5. Otherwise `name.trim().to_owned()` copies the trimmed name into a `String` the student owns.
-
-## Average and letter grade
-
-[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt)
-
-```rust
-    fn average(&self) -> f64 {
-        self.scores.iter().sum::<u32>() as f64 / self.scores.len() as f64
-    }
-
-    fn grade(&self) -> Grade {
-        match self.average().round() as u32 {
-            90..=100 => Grade::A,
-            80..=89 => Grade::B,
-            65..=79 => Grade::C,
-            _ => Grade::F,
-        }
-    }
-}
-```
-
-`average` adds the scores as a `u32`, converts the sum and the count to `f64` and divides. Thanks to the check in `parse`, the list is never empty here, so the count is never zero.
-
-`grade` rounds the average to the nearest whole number and matches it against ranges. `90..=100` means 90 up to and including 100. The `_` arm catches everything else.
-
-The cast `as u32` turns a float into an integer. In the dialect, a cast from a float to an integer **saturates**: a value outside the range of a `u32` is clamped to the nearest end of it, and nothing has to be proved. In plain Rattle, the guide's rule is that a cast such as `n as u8` needs a proof that the number fits.
-
-## The input
-
-[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt)
-
-```rust
-const DATA: &str = "Priya: 93, 88, 97
-Marek: 71, 64, 80
-this line is broken
-Odile: 85, 79, absent, 90
-Kenji: 42, 58, 61
-Wanda: 90, 91, 89";
-```
-
-A string literal can span several lines, and the line breaks become part of the string. Two lines are bad on purpose: `this line is broken` has no colon, and Odile has `absent` instead of a score.
-
-## Building the report
-
-[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt)
-
-```rust
-fn main() {
-    let mut students: Vec<Student> = DATA.lines().filter_map(Student::parse).collect();
-    students.sort_by(|a, b| a.grade().cmp(&b.grade()).then_with(|| a.name.cmp(&b.name)));
-
-    println!("{:<3}{:<8}{:>8}{:>6}  Grade", "#", "Name", "Average", "Best");
-    println!("{}", "-".repeat(32));
-    for (i, student) in students.iter().enumerate() {
-        let best = student.scores.iter().max().unwrap();
-        println!(
-            "{:<3}{:<8}{:>8.1}{:>6}  {:?}",
-            i + 1,
-            student.name,
-            student.average(),
-            best,
-            student.grade()
-        );
-    }
-```
-
-`DATA.lines()` gives one line at a time, and `filter_map(Student::parse)` keeps the ones that parse. You can pass `Student::parse` by name, since it already has the right shape: it takes a `&str` and returns an `Option`.
-
-The sort compares grades first, then names for students with the same grade.
-
-The header and each row use the same widths: `{:<3}` and `{:<8}` pad on the right, `{:>8}` and `{:>6}` pad on the left, and `{:>8.1}` also rounds to one decimal place. That's what lines the columns up.
-
-`max()` returns an `Option`, because an empty list has no largest value, and `unwrap()` takes the value out. It would panic on `None`. You can see that it never gets `None`, since `parse` refuses a student with no scores, but nothing proves it. If it did panic, the verdict would still hold, because a verdict with no contract allows panics.
-
-## Honor roll and a student who needs help
-
-[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt)
-
-```rust
-    let honors: Vec<&str> = students
-        .iter()
-        .filter(|s| s.grade() == Grade::A)
-        .map(|s| s.name.as_str())
-        .collect();
-    println!("\nHonor roll: {}", honors.join(", "));
-
-    if let Some(student) = students.iter().find(|s| s.grade() == Grade::F) {
-        println!("Needs help: {:?}", student);
-    }
-}
-```
-
-The honor roll keeps every student with an A and borrows their names as `&str`. `find` stops at the first student with an F, and `{:?}` prints the whole `Student` with its derived `Debug` format, field names included.
-
-## The output
+## What it prints
 
 The repo's expected output, from [tests/first_programs/grades/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/expected.txt), is:
 
@@ -178,18 +26,209 @@ Honor roll: Priya, Wanda
 Needs help: Student { name: "Kenji", scores: [42, 58, 61] }
 ```
 
-Five students made it, so the broken line is gone. Odile's average is (85 + 79 + 90) / 3, about 84.7: the `absent` entry was dropped, not counted as zero. It rounds to 85, which is a B. Priya and Wanda both have an A, so the names decide their order.
+Six lines go in, and five students come out, so one line was dropped. The table is sorted by grade, and students with the same grade are sorted by name. The last line prints a whole `Student` value, field names and all. The rest of this page shows where each part comes from, using [tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt).
+
+## The input
+
+The data sits near the end of the file, but it's easier to read the program once you've seen it:
+
+[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 44 to 49
+
+```rust
+const DATA: &str = "Priya: 93, 88, 97
+Marek: 71, 64, 80
+this line is broken
+Odile: 85, 79, absent, 90
+Kenji: 42, 58, 61
+Wanda: 90, 91, 89";
+```
+
+A string literal can span several lines, and the line breaks become part of the string. Each line is a name, a colon and a list of scores split by commas. Two lines are bad on purpose: `this line is broken` has no colon, and Odile has `absent` where a score should be.
+
+## Grades as an enum
+
+[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 4 to 12
+
+```rust
+#![dialect(Rust)]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Grade {
+    A,
+    B,
+    C,
+    F,
+}
+```
+
+`#![dialect(Rust)]` turns on the Rust dialect, as in every first program.
+
+`Grade` has four variants and a long list of derives. Each one gives the type an ability:
+
+- `Debug` lets `{:?}` print a grade as `A`, `B` and so on. The report's last column uses that.
+- `Clone` and `Copy` make a `Grade` cheap to pass around. A `Copy` value is duplicated with a plain memory copy, so using one never moves it away.
+- `PartialEq` and `Eq` give you `==`, which the honor roll uses.
+- `PartialOrd` and `Ord` give you `cmp`, which the sort uses. The report lists A before B, C and F, the order the variants are written in, which is how a derived order works in Rust.
+
+In the dialect, these comparison derives are the loose versions from `std::lang::rust`. Plain Rattle's `Ord` comes with laws, such as the order being transitive. The dialect's has none, and its README says the sorting is "proved only safe".
+
+## Students, and reading a line
+
+[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 14 to 18
+
+```rust
+#[derive(Debug)]
+struct Student {
+    name: String,
+    scores: Vec<u32>,
+}
+```
+
+A `Student` has a name and a list of scores. `#[derive(Debug)]` is what makes the "Needs help" line possible: `{:?}` prints the struct's name, then each field's name and value.
+
+[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 20 to 28
+
+```rust
+impl Student {
+    fn parse(line: &str) -> Option<Student> {
+        let (name, rest) = line.split_once(':')?;
+        let scores: Vec<u32> = rest.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        if scores.is_empty() {
+            return None;
+        }
+        Some(Student { name: name.trim().to_owned(), scores })
+    }
+```
+
+`parse` turns one line such as `"Priya: 93, 88, 97"` into a `Student`, or gives back `None` if it can't. Each line of it does one job:
+
+1. `line.split_once(':')?` splits at the first colon into the part before and the part after. If there's no colon, `split_once` returns `None`, and the `?` returns `None` from `parse` right away. `?` works on `Option` just as it does on `Result`.
+2. `rest.split(',')` cuts the scores apart. For each piece, `s.trim().parse()` strips the spaces and tries to read a number. The type `u32` comes from the `Vec<u32>` on the left, so you don't have to write it again.
+3. `.ok()` turns the parse's `Result` into an `Option`, and `filter_map` keeps only the `Some` values. A score that isn't a number simply disappears.
+4. If no scores are left, the line is skipped too.
+5. Otherwise `name.trim().to_owned()` copies the trimmed name into a `String` the student owns.
+
+Here's what happens to each line of the input:
+
+| Line | What `parse` does | Result |
+|---|---|---|
+| `Priya: 93, 88, 97` | Splits at the colon and reads three scores | Scores 93, 88, 97 |
+| `Marek: 71, 64, 80` | The same | Scores 71, 64, 80 |
+| `this line is broken` | Finds no colon, so `split_once` gives `None` | Skipped |
+| `Odile: 85, 79, absent, 90` | `absent` fails to parse and is dropped | Scores 85, 79, 90 |
+| `Kenji: 42, 58, 61` | Reads three scores | Scores 42, 58, 61 |
+| `Wanda: 90, 91, 89` | Reads three scores | Scores 90, 91, 89 |
+
+## Average and letter grade
+
+[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 30 to 32
+
+```rust
+    fn average(&self) -> f64 {
+        self.scores.iter().sum::<u32>() as f64 / self.scores.len() as f64
+    }
+```
+
+`average` adds the scores as a `u32`, with `sum::<u32>()` saying which type the sum has. Then it converts the sum and the count to `f64` and divides. Thanks to the check in `parse`, the list is never empty, so the count is never zero.
+
+[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 34 to 42
+
+```rust
+    fn grade(&self) -> Grade {
+        match self.average().round() as u32 {
+            90..=100 => Grade::A,
+            80..=89 => Grade::B,
+            65..=79 => Grade::C,
+            _ => Grade::F,
+        }
+    }
+}
+```
+
+`grade` rounds the average to the nearest whole number and matches it against ranges. `90..=100` means 90 up to and including 100. The `_` arm catches everything else, so every number gets a grade. The last `}` closes the `impl Student` block.
+
+Here are the five students worked through by hand:
+
+| Student | Sum of scores | Average | Rounded | Grade |
+|---|---|---|---|---|
+| Priya | 278 | 92.67 | 93 | A |
+| Marek | 215 | 71.67 | 72 | C |
+| Odile | 254 | 84.67 | 85 | B |
+| Kenji | 161 | 53.67 | 54 | F |
+| Wanda | 270 | 90.00 | 90 | A |
+
+Odile's row is the interesting one. Her `absent` entry was dropped, not counted as zero, so she's averaged over three scores and gets a B.
+
+The cast `as u32` turns a float into an integer. In the dialect, a cast from a float to an integer **saturates**: a value outside the range of a `u32` is clamped to the nearest end of that range, and nothing has to be proved. In plain Rattle, a cast such as `n as u8` needs a proof that the number fits, and the float division in `average` would need a proof that its result isn't NaN.
+
+## Sorting the students
+
+[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 51 to 53
+
+```rust
+fn main() {
+    let mut students: Vec<Student> = DATA.lines().filter_map(Student::parse).collect();
+    students.sort_by(|a, b| a.grade().cmp(&b.grade()).then_with(|| a.name.cmp(&b.name)));
+```
+
+`DATA.lines()` gives the input one line at a time, and `filter_map(Student::parse)` keeps the ones that parse. You can pass `Student::parse` by name, since it already has the right shape: it takes a `&str` and returns an `Option`.
+
+The sort compares grades first. Only when two students have the same grade does `then_with` compare their names. That's why Priya comes before Wanda: both have an A, and P comes before W.
+
+## The report
+
+[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 55 to 67
+
+```rust
+    println!("{:<3}{:<8}{:>8}{:>6}  Grade", "#", "Name", "Average", "Best");
+    println!("{}", "-".repeat(32));
+    for (i, student) in students.iter().enumerate() {
+        let best = student.scores.iter().max().unwrap();
+        println!(
+            "{:<3}{:<8}{:>8.1}{:>6}  {:?}",
+            i + 1,
+            student.name,
+            student.average(),
+            best,
+            student.grade()
+        );
+    }
+```
+
+The header and each row use the same widths, which is what lines the columns up. `{:<3}` and `{:<8}` pad on the right, so the text sits on the left. `{:>8}` and `{:>6}` pad on the left, so numbers sit on the right. `{:>8.1}` also rounds to one decimal place, which turns 92.67 into `92.7`. The second line draws 32 dashes under the header.
+
+`enumerate()` numbers the students from 0, so the row number is `i + 1`. `max()` returns an `Option`, because an empty list has no largest value, and `unwrap()` takes the value out. It would panic on `None`. You can see that it never gets `None`, since `parse` refuses a student with no scores, but nothing proves it. If it did panic, the verdict would still hold, because a verdict with no contract allows panics.
+
+## Honor roll and a student who needs help
+
+[tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 69 to 79
+
+```rust
+    let honors: Vec<&str> = students
+        .iter()
+        .filter(|s| s.grade() == Grade::A)
+        .map(|s| s.name.as_str())
+        .collect();
+    println!("\nHonor roll: {}", honors.join(", "));
+
+    if let Some(student) = students.iter().find(|s| s.grade() == Grade::F) {
+        println!("Needs help: {:?}", student);
+    }
+}
+```
+
+The honor roll keeps every student with an A and borrows their names as `&str`, so nothing is copied, and `join` puts them on one line. `find` stops at the first student with an F. It returns an `Option`, and `if let Some(student)` prints only if there is one. Kenji is the only F, and `{:?}` prints his whole `Student` with its derived `Debug` format.
 
 ## What Rattle proves here
 
-The same thing as for every first program: the build gives a verdict with no contract and no proof by hand, and that verdict says only that the program is safe. It "may panic, run forever or print anything," as the README puts it.
+The same thing as for every first program: the build gives a verdict with no contract and no proof by hand, and that verdict says only that the program is safe. It "may panic, run forever or print anything," as the first programs' README puts it.
 
-So nothing proves that the grade boundaries are right, that the sort is in order or that `unwrap()` never meets `None`. Getting those guarantees would mean moving the code to plain Rattle and writing contracts, which is where the [contracts lessons](/contracts/) begin.
+So nothing proves that the grade boundaries are right, that the sort is in order or that `unwrap()` never meets `None`. The expected output shows what the program should print for this one input, and that's all. Getting those guarantees for every input would mean moving the code to plain Rattle and writing contracts, which is where the [contracts lessons](/contracts/) begin.
 
 ## Recap
 
 - `?` works on `Option` as well as `Result`: `split_once(':')?` skips a line with no colon.
-- `filter_map` with `parse().ok()` drops entries that aren't numbers.
+- `filter_map` with `parse().ok()` drops entries that aren't numbers, so `absent` doesn't count as zero.
 - Derived `Ord` on an enum follows the order of its variants. In the dialect, it's the loose version with no laws.
 - A float to integer cast saturates in the dialect, so `round() as u32` needs no proof.
 - The verdict proves the program safe, not that its grades or its order are right.

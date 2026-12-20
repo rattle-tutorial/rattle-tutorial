@@ -1,15 +1,17 @@
 ---
 title: Rattle Limitations
-description: "What Rattle can't do yet: missing language and library features, the single x86-64 Linux target, resource aborts, its preview status and open questions."
+description: "What Rattle can't do yet: one x86-64 Linux target, missing language and library parts, gaps in the proofs, panics and resource aborts, and the open questions."
 ---
 
 import Quiz from '../../components/Quiz.astro';
 
-Every young language has gaps, and Rattle is unusually open about its own. This page puts them in one place: where it runs, what the language and library leave out, what a verified program still can't promise, and the questions its authors list as open. Read it before you plan anything bigger than an experiment.
+Before you upgrade any tool, it's worth reading the "known issues" part of its release notes. This page is that part for Rattle. Every young language has gaps, and Rattle is unusually open about its own, so everything here comes from its own documents.
+
+It covers where Rattle runs, what the language and library leave out, where the proofs stop, and what a verified program still can't promise you. Read it before you plan anything bigger than an experiment.
 
 ## Where it runs
 
-"Rattle only supports x86-64 Linux," says its README. The top-level README is more exact: "We currently only support x86-64 Linux with no glibc." The proofs are written against a model of an x86-64-v3 processor and a kernel that "behaves as Linux 6.18 intends."
+Rattle only supports x86-64 Linux, without glibc. The proofs are written against a model of an x86-64-v3 processor and a kernel that "behaves as Linux 6.18 intends."
 
 Here's what the README asks for:
 
@@ -30,6 +32,53 @@ Operating system kernels aren't covered yet either. The `core` library needs no 
 - "AnTT and Rattle both have known holes, and there may be more."
 - The contract syntax isn't settled. The reference's section on contracts opens with "The syntax in this section is still changing."
 
+## A verified program can still panic
+
+Start with the plainest limit, because it surprises people. A verdict with no contract says a program is safe, and nothing more. Here's a method from a timesheet program in the first programs:
+
+```rust
+    fn parse(line: &str) -> Self {
+        let mut parts = line.split_whitespace();
+        let day = parts.next().unwrap().to_string();
+        let start = parts.next().unwrap().parse().unwrap();
+        let end = parts.next().unwrap().parse().unwrap();
+        Self { day, start, end }
+    }
+```
+
+From [tests/first_programs/weekly_timesheet/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/weekly_timesheet/src/main.rt), lines 43 to 49.
+
+- `line.split_whitespace()` splits a line like `Mon 09:00 17:00` into words.
+- `parts.next().unwrap()` takes the next word, and panics if there isn't one.
+- `.parse().unwrap()` turns a word like `09:00` into a time, and panics if it can't.
+- `Self { day, start, end }` builds the shift.
+
+Now look at the data it reads:
+
+```rust
+    let weeks = [
+        "Mon 09:00 17:00\nTue 08:30 18:15\nThu 13:00 16:30",
+        "Mon 09:15 17:00\nWed 10:00 14.30\nFri 09:00 12:00",
+    ];
+```
+
+From [tests/first_programs/weekly_timesheet/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/weekly_timesheet/src/main.rt), lines 68 to 71.
+
+Wednesday ends at `14.30`, with a dot where a colon should be. The time parser in the same file looks for a colon and returns an error when there isn't one, so the `unwrap()` panics. The first programs README lists this program among the six that "do end in a panic", and its build file says so:
+
+```python
+program_test(
+    name = "weekly_timesheet",
+    output = "expected.txt",
+    status = PANICKED,
+    deps = ["//library/std"],
+)
+```
+
+From [tests/first_programs/weekly_timesheet/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/weekly_timesheet/BUILD.bazel), lines 6 to 11.
+
+`status = PANICKED` tells the test to expect the run to end in a panic. The program still gets a verdict, since it never does anything unsafe. If you want a proof that a program doesn't panic, you have to ask for it, with `#[never_panics]` or `#[total]` on `main`.
+
 ## What the language leaves out
 
 From the guide's and the reference's lists of what is missing:
@@ -42,28 +91,63 @@ From the guide's and the reference's lists of what is missing:
 | Async | `async` closures can't have clauses or lend their captures yet. There are no generators and no `AsyncFn`. |
 | Debug information | Executables name their functions, but have no line or unwind tables. An inlined function shows up under its caller's name. |
 
-There's a different way to write machine code, though: an `asm fn`, which the guide says "contains machine code that is verified against its contract." And for debugging, the reference says that with `fuel = 0` in its rule, a proved program inlines nothing.
+There's a different way to write machine code, though: an `asm fn`, which the guide says "contains machine code that is verified against its contract." And for debugging, the reference says that with `fuel = 0` in its rule, a proved program inlines nothing, so every function keeps its own name.
 
 ## What the library leaves out
 
-- The library has most of the usual types, but "lacks their rarer methods, and can't start a process." There's no `Command`.
+- The library has most of the usual types, but "lacks their rarer methods, and can't start a process." There's no way to run another program.
 - `os::linux` has only some system calls, and not `mmap`, `mprotect`, `sigaltstack` or `io_uring`.
 - `Vec` and `Box` take an allocator, but `String`, the maps, `VecDeque`, `Rc` and `Arc` don't.
-- Nothing sets an environment variable, a `Backtrace` has no frames, and a `Condvar` has no timed wait.
-- It's proved safe apart from a few modules, but most of it "doesn't have functional contracts yet." So you can't prove a claim that depends on what some iterators yield.
+- It's proved safe apart from a few modules, but most of it doesn't have functional contracts yet: contracts that say what a function computes, not only that it's safe. So you can't prove a claim that depends on what some iterators yield.
 - A program that can reach one of the library's unproved modules gets no verdict, and needs `proved = False` in its rule.
 
 ## Gaps in the proofs
 
-- **Foreign code.** "Calling a foreign function takes its contract as an axiom, and no theorem covers the resulting executable." A program that foreign code calls into needs `proved = False`.
-- **Generated proofs.** The compiler can't generate proofs for some safe code. For some valid functions it generates one that doesn't check, and you get "compiler bug: the proof generated .. doesn't check".
-- **Proofs by hand.** Code that uses raw pointers needs a handwritten proof in separation logic, which the guide calls "much more work". For now that's also true of some safe code.
-- **Size.** "Very large functions and crates can also exceed AnTT's step limit." Under "Proofs of very large crates", the reference adds: "One of 3,000 generated functions takes over half of AnTT's step limit, which `rattle` has no option to raise."
-- **Generic types.** A type that's too large, nests too deeply or contains itself "may compile and then abort at run time, even in a verified program."
+**Foreign code.** Rattle can call C, but it can't see inside it. Here's how a test program declares one C function:
+
+```rust
+unsafe extern "C" {
+    #[total]
+    #[link_name = "htons"]
+    safe fn swap_bytes(x: u16) -> u16
+        ensures { result ≡ x % 256 * 256 + x / 256 };
+}
+```
+
+From [tests/programs/assuming/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assuming/src/main.rt), lines 10 to 15.
+
+- `unsafe extern "C"` starts a block of C functions.
+- `#[link_name = "htons"]` says the C function is really called `htons`, and `swap_bytes` is the name the Rattle code uses.
+- `safe fn swap_bytes(x: u16) -> u16` declares it safe to call.
+- The `ensures` says the result has the two bytes of `x` swapped.
+
+Nothing can check that last line against the C code. So it becomes an **axiom**, a fact assumed without proof. The program's build file has to list it by name, and the verdict prints it. The guide sums up the cost: calling a foreign function "takes its contract as an axiom, and no theorem covers the resulting executable." A program that foreign code calls into needs `proved = False`.
+
+**Generated proofs.** The compiler can't generate proofs for some safe code. For some valid functions it generates one that doesn't check, and you get "compiler bug: the proof generated .. doesn't check".
+
+**Proofs by hand.** Code that uses raw pointers needs a handwritten proof in separation logic, a way of reasoning about who owns which piece of memory. The guide calls it "much more work". For now that's also true of some safe code.
+
+**Size.** "Very large functions and crates can also exceed AnTT's step limit." The reference adds a hard number: "One of 3,000 generated functions takes over half of AnTT's step limit, which `rattle` has no option to raise."
+
+**Generic types.** A type that's too large, nests too deeply or contains itself "may compile and then abort at run time, even in a verified program."
 
 ## What a verified program still can't promise
 
-The Rattle README: "A verified program can still abort by running out of stack or heap, and the backend's theorem allows a stack overflow at any call." The threat model details show how far that goes, with a body that is silly on purpose:
+The Rattle README: "A verified program can still abort by running out of stack or heap, and the backend's theorem allows a stack overflow at any call." That has a strange consequence, and the repo tests it on purpose. Here's the contract of `main` in a program that should read three numbers and write a root of the equation they describe:
+
+```rust
+#[never_panics]
+fn main() -> u8
+    always io { specs.Own (specs.IsSolving []) io.log }
+    ensures io {
+        let calls = specs.all_calls io.log in
+        specs.Solves [] calls result ⊎ ((result ≡ 3) × specs.IsStopped calls)
+    }
+```
+
+From [tests/programs/quadratic/solve/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/solve/src/main.rt), lines 41 to 47.
+
+Roughly, it promises that every system call fits the job of reading the numbers and writing the root, and that the program either solves the equation (`Solves`) or stops with status 3 (`⊎` means "or"). One of the repo's variants keeps that contract and swaps in this body:
 
 ```rust
 let mut all = std::vec::from_elem(0u8, !0);
@@ -72,11 +156,13 @@ let _count = all.len();
 0
 ```
 
-From [docs/THREAT_MODEL_DETAILS.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL_DETAILS.md).
+From [docs/THREAT_MODEL_DETAILS.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL_DETAILS.md), lines 30 to 33.
 
-The document's own explanation: "This body always runs out of memory, since that length can't fit in a `usize`. So it meets any `ensures`, even as `#[total]`." `!0` is the largest possible `usize`, so this can never succeed, and a run that aborts never returns to break a promise. A verdict alone doesn't tell you that a program gets anything done. You still have to run it.
+`!0` is the largest possible `usize`, so the first line asks for a vector of that many bytes, and the push asks for one more. That can never succeed, so the program always runs out of memory. A run that aborts never gets the chance to break a promise, so the threat model details say this body "meets any `ensures`, even as `#[total]`." The variants script records it as a known limit: "with the same contract, a solve that only runs out of memory is proved."
 
-Other things no verdict claims, according to the threat model: anything about "time, memory usage or side channels". And a contract about IO "describes a program's system calls rather than what ends up on disk." The README's open questions add that Rattle can prove termination "but can't show liveness", which means it can't prove that something good eventually happens, such as a server answering every request.
+So a verdict alone doesn't tell you that a program gets anything done. You still have to run it.
+
+Other things no verdict claims, according to the threat model: anything about "time, memory usage or side channels". A contract about IO "describes a program's system calls rather than what ends up on disk." And the README's open questions say Rattle can prove termination but can't show liveness, which means it can't prove that something good eventually happens, such as a server answering every request.
 
 ## Open questions
 
@@ -102,6 +188,7 @@ The top-level README asks you directly: "Please do not use either for production
 ## Recap
 
 - Rattle runs only on x86-64 Linux, and it's a research preview with known holes.
+- A verdict with no contract allows panics, as `weekly_timesheet` shows; ask for `#[never_panics]` or `#[total]` if you need more.
 - Missing pieces include `static mut`, `union`, procedural macros, a package manager, starting processes and most of the library's functional contracts.
 - Foreign code is trusted through axioms, and some safe code still needs proofs by hand.
 - A verified program can still abort for lack of stack or heap, and that abort meets any contract.
@@ -118,13 +205,13 @@ Next up: [What Rattle Proves](/trust/).
 			answerIndex: 0,
 		},
 		{
-			question: "What happens to a foreign function's contract when a program calls it?",
+			question: "What happens to the ensures of a C function like swap_bytes?",
 			options: ["Rattle proves the C code against it", "It is taken as an axiom", "It is ignored"],
 			answerIndex: 1,
 		},
 		{
-			question: "Which of these is missing from Rattle?",
-			options: ["Structs", "Pattern matching", "Procedural macros"],
+			question: "Why does a body that always runs out of memory meet any ensures?",
+			options: ["The compiler skips its proofs", "Running out of memory counts as a panic", "A run that aborts never returns to break the promise"],
 			answerIndex: 2,
 		},
 	]}
@@ -134,6 +221,6 @@ Next up: [What Rattle Proves](/trust/).
 
 - [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the section "What is missing"
 - [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the longer list of what is missing, and the smaller rules
-- [The Rattle README](https://github.com/anthropics/rattle/blob/main/rattle/README.md): requirements and the limits of a verified program
 - [The top-level README](https://github.com/anthropics/rattle/blob/main/README.md): security considerations and the open questions
+- [Threat model details](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL_DETAILS.md): what a verdict doesn't claim, with the out-of-memory example
 - [What proofs don't support yet](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/proof-terms/README.md): the safe code that the compiler can't prove for you

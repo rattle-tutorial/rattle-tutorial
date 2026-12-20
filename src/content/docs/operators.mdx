@@ -5,15 +5,29 @@ description: "How Rattle turns each +, /, index and cast into a fact you prove i
 
 import Quiz from '../../components/Quiz.astro';
 
-You've written `a + b` thousands of times without a second thought. In Rattle, that `+` comes with a small piece of homework. The language doesn't check for overflow or bad indices while your program runs. Instead, every operator that could go wrong asks for a proof that it won't, and the build fails until that proof exists. This page lists what each operator asks for, shows where real programs get the answer, and covers what to do when you actually want wrapping or NaN.
+You've written `a + b` thousands of times without a second thought. In Rattle, that `+` comes with a small piece of homework. Plain Rattle doesn't check for overflow or bad indices while your program runs. Instead, every operator that could go wrong asks for a proof that it won't, and the build fails until that proof exists. Think of a building inspector who signs off the plans before anyone moves in, instead of a guard who stops people at a broken door. This page shows what each operator asks for, using small functions from the repo, and covers what to do when you actually want wrapping or NaN.
 
-## Each operator leaves a goal
+## Two dialects, two answers
 
-The guide says it plainly: "Rattle doesn't check for overflows or out of bounds indices at run time. Instead, each of these operators creates a proof obligation."
+Rattle has two ways to handle a risky operator, one per dialect. Here's the smallest real example of the first, from the Rust dialect's tests:
 
-A proof obligation is a fact the compiler needs before it accepts your code. The build calls these **goals**. A tactic, which is a small automatic proof search, handles many simple ones. The rest you prove yourself.
+```rust
+#![dialect(Rust)]
 
-Here is the list, from the guide's table:
+fn add(a: u8, b: u8) -> u8 {
+    a + b
+}
+
+fn main() -> u8 {
+    add(255, 1)
+}
+```
+
+From [tests/dialect/panics/add.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/panics/add.rt).
+
+A `u8` holds 0 to 255, so 255 + 1 doesn't fit. The first line puts the file in the Rust dialect, where, in its README's words, "integer overflow, division by zero, a shift that is out of range and a bad index all panic". The test's `BUILD.bazel` expects this program to end with the status `PANICKED`. The dialect does this by putting a check before each operation: its README describes `a + b` as "a check that aborts, and then the plain operation".
+
+Plain Rattle takes the other road. The guide: "Rattle doesn't check for overflows or out of bounds indices at run time. Instead, each of these operators creates a proof obligation." A proof obligation is what the build calls a **goal**: a fact the compiler needs before it accepts your code. Here's the list, from the guide's table:
 
 | You write | What has to be proved |
 |---|---|
@@ -25,52 +39,100 @@ Here is the list, from the guide's table:
 | `n as u8` | The number fits in the new type. |
 | Arithmetic on `f32` or `f64` | The result isn't NaN. |
 
-"None of these is checked at run time," the reference adds. So in a verified program these operations run with no check at all, because the proof has already shown they can't go wrong.
+"None of these is checked at run time," the reference adds. In a verified program these operations run with no check at all, because the proof has already shown they can't go wrong. So the same `add` in plain Rattle would need something, such as a `requires`, that says the sum fits. Without it, there's nothing to prove the goal from, and the build stops.
 
-The Rust dialect works differently. Its README says that in a module with `#![dialect(Rust)]`, "integer overflow, division by zero, a shift that is out of range and a bad index all panic", and a cast between integers truncates. Everything below is about plain Rattle.
+Each goal is named after the variable that gets the value: `let sum = a + b` gives `overflow_add-sum`, a division into `q` gives `nonzero_div-q`, and an index of `a` gives `in_bounds-a`.
 
-## Where the proof gets its facts
+## Division: test before you divide
 
-A goal like "this doesn't overflow" is only provable if something says the numbers are small enough. Usually that's a `requires` clause, a loop invariant, or both. This method from the `vec` test program adds up a tree of `u8` values:
+The `fraction_arithmetic` program reduces fractions with this classic function:
 
 ```rust
-    #[total]
-    fn sum(&self) -> u8
-        requires { specs.sum self.now < 256 }
-        ensures { result ≡ specs.sum self.now }
-    {
-        let mut total = self.value;
-        let mut index = 0;
-        while index < self.children.len() {
-            total += self.children.at(index).sum();
-            index += 1;
-        }
-        total
-    }
-```
-
-From [tests/programs/vec/app/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/src/main.rt), lines 39 to 51.
-
-Line by line:
-
-- `total += self.children.at(index).sum()` is an addition on `u8`, so it leaves the goal "this doesn't overflow". A `u8` holds 0 to 255.
-- The `requires` line is what makes that goal provable. `specs.sum self.now` is the tree's total as a plain number (`self.now` is the value that `&self` points to), and every caller has to prove it's below 256.
-- `self.children.at(index)` is the crate's own accessor. Its `requires` asks for `index` to be in bounds, and the loop test `index < self.children.len()` gives exactly that.
-- `index += 1` also leaves an overflow goal. The same loop test says `index` is below a length, so one more still fits.
-
-What ties the running total to the whole tree is a loop invariant: a fact that holds on every turn of the loop. It lives in `proofs/Invariants.antt`:
-
-```text
-abbrev pub impl-Node-sum {𝓁} : impl-Node-sum-given {𝓁, _}
-impl-Node-sum = record {
-  loop-index = λ now. now.total + sum_from now.index (children now.self.now) ≡ sum now.self.now;
-  loop-index-measure = λ now. length (children now.self) - now.index;
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 { a.abs() } else { gcd(b, a % b) }
 }
 ```
 
-From [tests/programs/vec/app/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/proofs/Invariants.antt).
+From [tests/first_programs/fraction_arithmetic/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/fraction_arithmetic/src/main.rt), lines 15 to 17.
 
-`loop-index` is named after the loop's variable. It says the running `total`, plus the sum of the children not visited yet, equals the whole tree's sum. Since the whole sum is below 256, the running total can't pass it. `loop-index-measure` counts the children that are left. It shrinks on every turn, and that's how the proof knows the loop ends. The program's `main` returns `tree.sum() + copy.sum()`, and that last `+` needs its own proof too. The repo's test expects an exit status of 33.
+The `%` only runs in the `else` branch, after the test `b == 0` has failed. This file is in the dialect, so a zero `b` would panic, but the test means that never happens. In plain Rattle the test does double duty: it's also where the proof finds its fact. The derivation README lists a test among the steps whose fact lands in `known`, the record a proof gets to work with. The program's first three lines of expected output show it reducing fractions:
+
+Output:
+
+```text
+3/4 + -5/6 = -1/12
+3/4 * -5/6 = -5/8
+Is 6/8 the same as 3/4? true
+```
+
+The second half of that table row, "the quotient doesn't overflow", is easy to miss. It matters for signed numbers:
+
+```rust
+fn divide(a: i8, b: i8) -> i8 {
+    a / b
+}
+
+fn main() -> u8 {
+    divide(-128, -1) as u8
+}
+```
+
+From [tests/dialect/panics/divide.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/panics/divide.rt), lines 6 to 12.
+
+An `i8` holds -128 to 127. -128 divided by -1 is 128, one too many, and this test also expects `PANICKED`. That's why the derivation README says "A signed division always has `overflow_div`", even when the divisor is known not to be zero.
+
+Some divisions need no proof at all. The README says "An unsigned division by a nonzero literal has no goal", nor does a literal shift by less than a fixed width, or a literal index below an array's literal length. So `number / 2` on a `u8` owes nothing.
+
+## Indexing: every `[ ]` is a question
+
+The `prime_explorer` program finds primes with a sieve:
+
+```rust
+fn sieve(limit: usize) -> Vec<usize> {
+    let mut is_prime = vec![true; limit + 1];
+    let mut n = 2;
+    while n * n <= limit {
+        if is_prime[n] {
+            for multiple in (n * n..=limit).step_by(n) {
+                is_prime[multiple] = false;
+            }
+        }
+        n += 1;
+    }
+    (2..=limit).filter(|&n| is_prime[n]).collect()
+}
+```
+
+From [tests/first_programs/prime_explorer/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/prime_explorer/src/main.rt), lines 8 to 20.
+
+Count the risky spots. Each `is_prime[...]` is an index. `n * n`, `limit + 1` and `n += 1` are arithmetic. In the dialect, each one is checked while the program runs. In plain Rattle, each would leave a goal: an `in_bounds` goal for every index and an overflow goal for every sum and product. The facts for them are right there in the code. The vector has `limit + 1` items, and the loop test `n * n <= limit` keeps `n` well inside that. The repo's expected output begins:
+
+Output:
+
+```text
+There are 25 primes up to 100
+The first ten: [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+```
+
+## Where plain Rattle gets its facts
+
+A goal like "this doesn't overflow" can only be proved if something says the numbers are small enough. Usually that's a `requires` clause, a test, a loop invariant, or what a function you called promises. The `macros` test program shows the simplest case:
+
+```rust
+fn double_of_next(value: u8) -> u8
+    requires { value < 100 }
+    ensures { result ≡ 2 * value + 2 }
+{
+    check!(value < 120);
+    let_double!(twice = value + 1);
+    prove! { twice ≡ 2 * value + 2 };
+    twice
+}
+```
+
+From [tests/programs/macros/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/src/main.rt), lines 39 to 47.
+
+`let_double!` is a macro from the same file that adds `value + 1` to itself. Without the `requires`, `value` could be 255, `value + 1` would overflow, and the goal couldn't be proved. With it, `value + 1` is at most 100 and the doubled result at most 200, both of which fit in a `u8`. The price is paid by the callers: each one must prove `value < 100`. [Rattle Tactics & Holes](/tactics/) shows the proof, where every goal falls to the arithmetic tactic `omega`.
 
 ## When you want wrapping
 
@@ -83,17 +145,30 @@ fn add(cell: &Cell<u8>, amount: u8) {
 }
 ```
 
-From [tests/programs/cells/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cells/src/main.rt).
+From [tests/programs/cells/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cells/src/main.rt), lines 14 to 17.
 
-`wrapping_add` goes back around past 255 instead of overflowing, so the addition owes nothing. Notice that the function has no `requires` at all, and it's still `#[total]`: it never panics and always finishes.
+`wrapping_add` goes back around past 255 instead of overflowing, so this addition owes nothing. The function has no `requires` at all, and it's still `#[total]`: it never panics and always finishes.
 
 ## Casts have to fit
 
-In plain Rattle, `as` doesn't quietly cut a number down. It asks you to prove that the value fits. The `quadratic` test program ends with a cast from a float to a byte:
+The dialect's README says "A cast between integers truncates, and one from a float to an integer saturates", meaning a value too big lands on the largest the type can hold. The `grades` program has a float-to-integer cast of that kind, where it turns an average into a whole number:
 
 ```rust
-use roots::{exponent, root, root_or_nan};
+    fn grade(&self) -> Grade {
+        match self.average().round() as u32 {
+            90..=100 => Grade::A,
+            80..=89 => Grade::B,
+            65..=79 => Grade::C,
+            _ => Grade::F,
+        }
+    }
+```
 
+From [tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 34 to 41.
+
+In plain Rattle, `as` doesn't quietly cut a number down. It asks you to prove that the value fits. If you do want saturation there, the reference names `num::casts::FloatCast`, which "casts a float to an integer by saturating". The `quadratic` test program shows a cast that's proved to fit:
+
+```rust
 #[total]
 fn main() -> u8
     ensures { result ≡ 3 }
@@ -110,29 +185,47 @@ fn main() -> u8
 }
 ```
 
-From [tests/programs/quadratic/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/src/main.rt).
+From [tests/programs/quadratic/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/src/main.rt), lines 8 to 21.
 
 - `root(1.0, -5.0, 6.0)` solves x² - 5x + 6 = 0. The formula in the next section gives 3 for these numbers.
 - `x as u8` leaves the goal "`x` fits in a `u8`". The proof learns the value of `x` from `root`'s `ensures` clause.
-- `main`'s own `ensures { result ≡ 3 }` says the exit status is 3. You can read `≡` as "equals". The test's build file agrees:
-
-```python
-program_test(
-    name = "quadratic",
-    status = 3,
-    deps = ["//tests/programs/quadratic/roots"],
-)
-```
-
-From [tests/programs/quadratic/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/BUILD.bazel).
+- `main`'s own `ensures { result ≡ 3 }` says the exit status is 3 (read `≡` as "equals"), and the test's `BUILD.bazel` expects exactly that status.
 
 ## Floats and NaN
 
-NaN means "not a number". It's the value floats use for results like 0 divided by 0, or the square root of a negative number. Plain `f64` arithmetic in Rattle has to be proved never to produce one. Here is the library that the program above calls:
+NaN means "not a number". It's the value floats use for results like 0 divided by 0. In the dialect, a float may be NaN, so `grades` can divide freely:
 
 ```rust
-use core::num::MaybeNan;
+    fn parse(line: &str) -> Option<Student> {
+        let (name, rest) = line.split_once(':')?;
+        let scores: Vec<u32> = rest.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        if scores.is_empty() {
+            return None;
+        }
+        Some(Student { name: name.trim().to_owned(), scores })
+    }
 
+    fn average(&self) -> f64 {
+        self.scores.iter().sum::<u32>() as f64 / self.scores.len() as f64
+    }
+```
+
+From [tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 21 to 32.
+
+Notice that `parse` refuses a line with no scores, so `average` never divides 0 by 0. That's exactly the kind of fact a plain Rattle proof would need, because there `/` on an `f64` has the goal "the result isn't NaN". The repo's expected output begins:
+
+Output:
+
+```text
+#  Name     Average  Best  Grade
+--------------------------------
+1  Priya       92.7    97  A
+2  Wanda       90.0    91  A
+```
+
+The `quadratic` library shows both sides in plain Rattle. Its first function works on plain `f64`:
+
+```rust
 /// An operation on plain floats must be proved not to give a NaN. The bounds keep every product finite,
 /// since subtracting one infinity from another would give one.
 #[total]
@@ -148,7 +241,19 @@ pub fn root(a: f64, b: f64, c: f64) -> Option<f64>
     }
     Some((discriminant.sqrt() - b) / (2.0 * a))
 }
+```
 
+From [tests/programs/quadratic/roots/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/roots/src/lib.rt), lines 8 to 22.
+
+- Every `*`, `-` and `/`, and the call to `sqrt`, leaves a "not NaN" goal. The reference: "Only the operators and `f64::sqrt` have that goal".
+- The first `requires` says each number is moderate. In the crate's `specs/Lib.antt`, `IsModerate` means the number's size is at most `huge`, a float built from the exponent 500 (the programs README speaks of coefficients "up to 2^500"). The comment gives the reason: the bounds keep every product finite, because subtracting one infinity from another gives NaN.
+- The second `requires` says `a` isn't zero, which the final division needs.
+- `if discriminant < 0.0 { return None; }` is what lets the proof show that `sqrt` never gets a negative number. The programs README lists "The square root of a number that may be negative" as an edit that must not prove.
+- `ensures not_nan { ... }` is a named clause, so a caller can refer to that fact by name.
+
+The other two functions use `MaybeNan`, a float type that's allowed to hold NaN:
+
+```rust
 /// This needs no precondition, and is still a function of its arguments.
 #[total]
 pub fn root_or_nan(a: f64, b: f64, c: f64) -> MaybeNan<f64>
@@ -168,15 +273,9 @@ pub fn exponent(value: MaybeNan<f64>) -> u64
 }
 ```
 
-From [tests/programs/quadratic/roots/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/roots/src/lib.rt).
+From the same [roots/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/roots/src/lib.rt), lines 24 to 40.
 
-- `root` works on plain `f64`. Every `*`, `-` and `/`, and the call to `sqrt`, leaves a "not NaN" goal. The reference: "Only the operators and `f64::sqrt` have that goal".
-- The first `requires` says each coefficient is moderate. In the crate's `specs/Lib.antt`, `IsModerate` means the number's size is at most `huge`, which is 2 to the power 500. The comment gives the reason: the bounds keep every product finite, because subtracting one infinity from another gives NaN.
-- The second `requires` says `a` isn't zero, which the proof needs for the final division.
-- `if discriminant < 0.0 { return None; }` is what lets the proof show that `sqrt` never gets a negative number. The programs README lists "The square root of a number that may be negative" as an edit that must not prove.
-- `ensures not_nan { specs.HasNoNan result }` is a named clause, so a caller can refer to that fact by name.
-- `root_or_nan` wraps each input in `MaybeNan::new`. A `MaybeNan<f64>` is allowed to hold NaN, so this function needs no precondition at all.
-- `exponent` reads the raw bits, and its comment explains why the contract only talks about the exponent: "A NaN's sign and payload aren't determined, but its exponent is." For x² + 1, which has no real root, `root_or_nan` gives NaN, so `main` sees 2047 and carries on.
+`root_or_nan` wraps each input in `MaybeNan::new`, so it needs no precondition at all. `exponent` reads the raw bits, and its comment explains why the contract only talks about the exponent. For x² + 1, which has no real root, `root_or_nan` gives NaN, so `main` sees 2047 and carries on.
 
 :::caution[A proved program can still hold a NaN]
 Only the operators and `f64::sqrt` carry the "not NaN" goal. The reference names `mul_add`, `hypot`, an iterator's `sum` and a generic `Add` as ways an `f64` can still become NaN in a proved program. It also warns that a float argument may already be NaN, so the default tactic doesn't prove even `a * 2.0` on its own.
@@ -198,10 +297,21 @@ From [tools/format/cli/src/main.rt](https://github.com/anthropics/rattle/blob/ma
 
 With `#![targets("x86_64-linux")]`, the crate's goals may assume a 64-bit `usize`, and every crate it depends on has to support that target too. Without it, a cast such as `n as usize` from a `u64` would need a proof that `n` fits in 32 bits: 5,000,000,000 fits in a 64-bit `usize`, but not in a 32-bit one.
 
+## What changes for a Rust programmer
+
+| In Rust you'd... | In plain Rattle you... |
+|---|---|
+| Write `a + b` and let the running program deal with overflow | Prove it can't overflow, usually from a `requires`, a test or an invariant |
+| Index and let a bad index panic at run time | Prove each index is in bounds |
+| Cast with `as` and accept truncation | Prove the value fits, or call a saturating cast |
+| Divide floats freely | Prove no NaN, or use `MaybeNan<f64>` |
+| Call `wrapping_add` when you want wrapping | Do the same: it owes nothing |
+
 ## Recap
 
-- Plain Rattle checks no operator at run time. Each one that can fail leaves a goal instead.
-- Goals get their facts from `requires` clauses, loop invariants and the contracts of the functions you call.
+- The Rust dialect checks operators while the program runs and panics on a bad one. Plain Rattle checks nothing at run time: each risky operator leaves a goal instead.
+- Goals get their facts from `requires` clauses, tests, loop invariants and the contracts of the functions you call.
+- A signed division always has an overflow goal, and a division by a nonzero literal has none.
 - `wrapping_add` and friends wrap on purpose and owe nothing. `MaybeNan<f64>` allows NaN.
 - Without `#![targets("x86_64-linux")]`, goals about `usize` must also hold at 32 bits.
 
@@ -222,8 +332,8 @@ Next up: [Rattle Linear Types & Drop](/linear-types/).
 			answerIndex: 0,
 		},
 		{
-			question: "If a crate root has no targets line, which usize width must its goals also hold for?",
-			options: ["Only 64 bits", "128 bits", "32 bits as well"],
+			question: "Why does divide(-128, -1) on i8 panic in the dialect?",
+			options: ["The divisor is zero", "It shifts by a negative amount", "The quotient, 128, doesn't fit in an i8"],
 			answerIndex: 2,
 		},
 	]}
@@ -233,6 +343,6 @@ Next up: [Rattle Linear Types & Drop](/linear-types/).
 
 - [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the section "Operators need proofs"
 - [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the full operator rules, including float literals and casts
-- [The quadratic proofs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/roots/proofs/NoNan.antt): why each plain float operation in `root` gives a number
-- [The contract reference](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): its section on a `usize`'s width
 - [The Rust dialect](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md): how operators behave when they panic instead
+- [The quadratic proofs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/roots/proofs/NoNan.antt): why each plain float operation in `root` gives a number
+- [Derivations README, Goals](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): how operator goals are named, and which operations have none

@@ -1,0 +1,442 @@
+---
+title: Rattle for Java Developers
+description: "Rattle explained for Java developers: traits, ownership, Option, Result, overflow, assert and synchronized, each next to Java code you already know."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+This page is for you if you write Java and want to know what Rattle would feel like. The good news first: you already think in static types, generics and interfaces, so a lot will look familiar. The new parts come from Rust, which Rattle follows closely: values with one owner that decides when they're cleaned up, values that may be missing spelled out in the type, and errors returned as values. Then Rattle adds its own layer: contracts and proofs that the build checks for every call.
+
+Be fair to both sides. Java is mature, runs anywhere a JVM runs, and has decades of libraries and tools behind it. Rattle is a research preview that, in its README's words, "only supports x86-64 Linux". The top-level README even lists, as an open question, how to make it easy to adopt Rattle "from other language ecosystems, like JavaScript, the JVM, and .NET".
+
+## The big picture
+
+| Idea | Java | Rattle |
+|---|---|---|
+| Data and methods | A class holds both | A `struct` holds the data, an `impl` block holds the methods |
+| Interfaces | `interface`, with `default` methods | `trait`, with provided methods |
+| Memory | A garbage collector reclaims unused objects | Each value has one owner, and the compiler drops it when the owner goes out of scope |
+| A missing value | Any reference can be `null` | `Option<T>`: either `Some(value)` or `None` |
+| Errors | Checked and unchecked exceptions | `Result<T, E>` for errors you expect. A panic ends the process. |
+| `int` overflow | Wraps silently | Plain Rattle asks you to prove it can't happen |
+| `assert` | Off unless you run `java -ea` | `requires` and `ensures`, proved at build time |
+| Locks | `synchronized` on any object | A `Mutex` that holds the data it guards |
+| Builds | Maven or Gradle | Bazel, with no package manager or registry |
+
+## Interfaces become traits
+
+In Java, a class keeps its fields and methods together and names the interfaces it implements.
+
+```java
+interface Shape {
+    String name();
+    double area();
+}
+
+class Circle implements Shape {
+    private final double radius;
+    Circle(double radius) { this.radius = radius; }
+    public String name() { return "circle"; }
+    public double area() { return Math.PI * radius * radius; }
+}
+```
+
+Rattle splits those apart. First the trait, Rattle's word for an interface. From [tests/first_programs/shapes/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/shapes/src/main.rt), lines 8 to 16:
+
+```rust
+trait Shape {
+    fn name(&self) -> &str;
+    fn area(&self) -> f64;
+    fn perimeter(&self) -> f64;
+
+    fn describe(&self) -> String {
+        format!("{:<10} area {:>7.2}  perimeter {:>6.2}", self.name(), self.area(), self.perimeter())
+    }
+}
+```
+
+Then the data, in lines 18 to 20 of the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/shapes/src/main.rt):
+
+```rust
+struct Circle {
+    radius: f64,
+}
+```
+
+And the methods, in lines 29 to 39:
+
+```rust
+impl Shape for Circle {
+    fn name(&self) -> &str {
+        "circle"
+    }
+    fn area(&self) -> f64 {
+        PI * self.radius.powi(2)
+    }
+    fn perimeter(&self) -> f64 {
+        2.0 * PI * self.radius
+    }
+}
+```
+
+- `describe` has a body inside the trait, so every shape gets it without writing it again, much like a `default` method in a Java interface.
+- `&self` is the object the method was called on, like `this`. The `&` says the method only reads it.
+- `f64` is a 64-bit float, Java's `double`.
+- There's no constructor. `main` builds a circle with `Circle { radius: 2.5 }`, and keeps all the shapes in a `Vec<Box<dyn Shape>>`, roughly a `List<Shape>`.
+
+The repo's [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/shapes/expected.txt) for the whole program:
+
+Output:
+
+```text
+square     area    4.00  perimeter   8.00
+triangle   area   12.00  perimeter  16.00
+circle     area   19.63  perimeter  15.71
+rectangle  area   22.50  perimeter  21.00
+Total area: 58.135
+The rectangle covers 38.7% of it
+```
+
+This file starts with `#![dialect(Rust)]`, which puts it in the Rust dialect. Like every first program, it gets a verdict with no contract and no proof by hand. [Rattle Rust Dialect](/rust-dialect/) covers it.
+
+## Garbage collection becomes ownership
+
+In Java, two variables can point at one object, and the [garbage collector](https://docs.oracle.com/en/java/javase/21/gctuning/introduction-garbage-collection-tuning.html) "automatically manages the application's dynamic memory allocation requests". You never decide who owns the list.
+
+```java
+static void share() {
+    List<String> owners = new ArrayList<>();
+    List<String> same = owners;
+    same.add("Tomas");
+    System.out.println(owners); // prints [Tomas]
+}
+```
+
+Rattle works like Rust. The guide: each value has a single owner, who can lend it "to many readers with `&` or to one writer with `&mut`". When the owner goes out of scope, the compiler drops the value. Here's the bank program's account and the method that opens one. From [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 27 to 31:
+
+```rust
+struct Account {
+    id: u32,
+    owner: String,
+    cents: u64,
+}
+```
+
+And lines 43 to 47 of the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt):
+
+```rust
+    fn open(&mut self, owner: &str, cents: u64) -> u32 {
+        let id = self.accounts.len() as u32 + 1;
+        self.accounts.push(Account { id, owner: owner.to_string(), cents });
+        id
+    }
+```
+
+- `u32` and `u64` are unsigned integers of 32 and 64 bits. Java's `int` and `long` are always signed, so these are new.
+- `&mut self` borrows the bank as its one writer, which is what lets the method `push` a new account.
+- `owner: &str` borrows the name to read it. `owner.to_string()` makes a `String` that the account owns from then on.
+
+Plain Rattle adds a rule Java has nothing like. A type you declare is linear by default: each value must be used up exactly once, and letting it go out of scope is a compile error. Java's try-with-resources closes things "automatically", as the [language spec](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.20.3) says, but only if you remember to use it. In Rattle, you opt into ordinary dropping with a derive. From [tests/programs/cancel/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cancel/src/main.rt), lines 12 to 15:
+
+```rust
+#[derive(Drop)]
+struct Pause {
+    is_over: bool,
+}
+```
+
+Without that first line, forgetting a `Pause` would be an error. [Rattle Linear Types & Drop](/linear-types/) explains why that's useful.
+
+## `null` becomes `Option`
+
+```java
+static Account find(List<Account> accounts, int id) {
+    for (Account account : accounts) {
+        if (account.id == id) {
+            return account;
+        }
+    }
+    return null;
+}
+// find(accounts, 7).cents throws a NullPointerException
+```
+
+The [`NullPointerException` docs](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/NullPointerException.html) describe it as "Thrown when an application attempts to use `null` in a case where an object is required." Java 8 added [`Optional`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Optional.html) for this, but it's a convention: its docs say a variable of that type "should never itself be `null`", which tells you it can be. Here's the bank's lookup, from [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 49 to 54:
+
+```rust
+    fn account_mut(&mut self, id: u32) -> Result<&mut Account, BankError> {
+        self.accounts
+            .iter_mut()
+            .find(|a| a.id == id)
+            .ok_or(BankError::NoSuchAccount(id))
+    }
+```
+
+- `.find(|a| a.id == id)` returns an `Option`: `Some(account)` if one matches, `None` if not. `|a| a.id == id` is a closure, like the Java lambda `a -> a.id == id`.
+- `.ok_or(BankError::NoSuchAccount(id))` turns `None` into an error value. So the caller gets a `Result`, and it can't reach an account without handling the missing case.
+
+When the program tries account 7, its expected output says `transfer failed: no account with id 7`. A message, not a crash.
+
+## Exceptions become `Result`
+
+Java's checked exceptions are the closest thing you have.
+
+```java
+class InsufficientFundsException extends Exception {
+    InsufficientFundsException(String message) { super(message); }
+}
+
+static void transfer(Account from, Account to, long cents) throws InsufficientFundsException {
+    if (from.cents < cents) {
+        throw new InsufficientFundsException("needed " + cents + " but had " + from.cents);
+    }
+    from.cents -= cents;
+    to.cents += cents;
+}
+```
+
+The [language spec](https://docs.oracle.com/javase/specs/jls/se21/html/jls-11.html#jls-11.2) "requires that a program contains handlers for checked exceptions". But "The unchecked exception classes" are exempt, so a `NullPointerException` can still come from anywhere. In Rattle, an expected failure goes in the return type. From [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 56 to 66:
+
+```rust
+    fn transfer(&mut self, from: u32, to: u32, cents: u64) -> Result<(), BankError> {
+        // Make sure the destination exists before taking any money out.
+        self.account_mut(to)?;
+        let source = self.account_mut(from)?;
+        if source.cents < cents {
+            return Err(BankError::InsufficientFunds { needed: cents, available: source.cents });
+        }
+        source.cents -= cents;
+        self.account_mut(to)?.cents += cents;
+        Ok(())
+    }
+```
+
+- `Result<(), BankError>` is either `Ok(())`, success with nothing to return, like `void`, or an `Err` holding a `BankError`.
+- `return Err(...)` takes the place of `throw`. The error is a plain value.
+- `?` hands an error back to the caller, the way `throws` lets an exception pass up, but you see each spot where it can happen.
+
+The caller uses `match`, a `switch` with one arm per case. From the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 76 to 81:
+
+```rust
+    for (from, to, cents) in [(tomas, ines, 90_000), (ines, 7, 100), (tomas, ines, 5)] {
+        match bank.transfer(from, to, cents) {
+            Ok(()) => println!("moved {} from #{from} to #{to}", dollars(cents)),
+            Err(e) => println!("transfer failed: {e}"),
+        }
+    }
+```
+
+The first three lines of the repo's [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/expected.txt):
+
+Output:
+
+```text
+transfer failed: needed 900.00 but had 55.25
+transfer failed: no account with id 7
+moved 0.05 from #2 to #1
+```
+
+What about the unchecked kind? Rattle has panics, and they aren't exceptions. The guide: "There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors." There's no `catch` for one. See [Rattle Panics](/panics/).
+
+## `int` overflow becomes something to prove
+
+```java
+static void overflow() {
+    int big = Integer.MAX_VALUE;
+    int wrapped = big + 1;             // -2147483648, and no error
+    int exact = Math.addExact(big, 1); // throws ArithmeticException
+}
+```
+
+The [spec](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.18.2) says an additive operator "never throws a run-time exception", so the sum quietly wraps. `Math.addExact` is the opt-in check. Plain Rattle, meaning Rattle outside the Rust dialect, does neither. Nothing checks at run time, and you prove the overflow can't happen. From [tests/runner/halves/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/halves/src/lib.rt), lines 18 to 24:
+
+```rust
+    #[total]
+    fn double(number: u8) -> u8
+        requires { number < 128 }
+        ensures { result ≡ number + number }
+    {
+        number + number
+    }
+```
+
+- A `u8` holds 0 to 255, so `number + number` creates a goal: a fact the build must prove, here that the sum fits.
+- `requires { number < 128 }` makes the goal provable, because 127 + 127 = 254. Each caller now has to prove its number is below 128.
+- `ensures { result ≡ number + number }` promises the result. `≡` means "equals", and inside the braces numbers are mathematical, so they can't overflow.
+- `#[total]` promises no panic, and that the function finishes.
+
+Division, shifts, indexing and casts get the same treatment, as [Rattle Operators](/operators/) shows. In the Rust dialect, an overflow panics instead.
+
+## `assert` and JML become contracts
+
+```java
+static int max(int x, int y) {
+    int result = x < y ? y : x;
+    assert result >= x && result >= y : "max is wrong";
+    return result;
+}
+```
+
+That `assert` does nothing by default. The [java command's docs](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) say "By default, assertions are disabled in all packages and classes", and `-ea` turns them on. Add-on tools such as JML let you write `requires` and `ensures` in special comments, but they sit outside the language, and the normal compiler skips comments. In Rattle, a contract is part of the function. From [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt), lines 24 to 29:
+
+```rust
+#[total]
+pub fn max(x: u8, y: u8) -> u8
+    ensures { result ≡ specs.larger x y }
+{
+    if x < y { y } else { x }
+}
+```
+
+The clause says the result equals `specs.larger x y`. `specs` is the crate's own library of definitions, written in AnTT, the proof language that ships with Rattle. AnTT calls functions without parentheses, so this reads like `larger(x, y)`. Here's the definition, from [tests/programs/separate/a/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/specs/Lib.antt), lines 4 to 9:
+
+```text
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+abbrev pub larger : ℕ → ℕ → ℕ
+larger x y = cond (ltb x y) y x
+```
+
+The first three lines import names. `ℕ` is the type of natural numbers, and `ℕ → ℕ → ℕ` means "takes two of them, returns one". The last line says: if `x` is less than `y`, then `y`, otherwise `x`. And here's the proof, from [tests/programs/separate/a/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/proofs/Lib.antt), lines 21 and 22:
+
+```text
+pub max {𝓁} : needs.max-needs {𝓁}
+max = record { returns = λ known. elim known.if-x-y.branch [ inl way ↦ grind_qf | inr way ↦ grind_qf ] }
+```
+
+You don't need to read this yet. It splits on the two ways the `if` can go and lets a tactic called `grind_qf` finish each one. AnTT checks it at every build. If the body returned the smaller number, the goal would be false, no proof could check, and the build would fail. [Rattle Proofs](/proofs/) walks through it.
+
+## `synchronized` becomes a `Mutex`
+
+```java
+class Counter {
+    private int count = 0;
+
+    synchronized void add() {
+        count += 1;
+    }
+
+    synchronized int value() {
+        return count;
+    }
+}
+```
+
+In Java, [each object has a monitor](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.1), and "Only one thread at a time may hold a lock on a monitor." The lock and the data are separate, so nothing stops a new method that forgets `synchronized`. In Rattle, the data lives inside the `Mutex`. From [tests/programs/mutex/src/main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/mutex/src/main.rs), lines 9 to 20:
+
+```rust
+fn add(count: &Mutex<u32>) -> u32 {
+    let mut guard = count.lock();
+    *guard += 1;
+    drop(guard);
+    *count.lock()
+}
+
+fn add_often(count: &Mutex<u32>) {
+    for _ in 0..100 {
+        add(count);
+    }
+}
+```
+
+- `Mutex<u32>` holds the number. You reach it through `count.lock()`, which returns a guard.
+- `*guard += 1` changes the number through the guard, and `drop(guard)` lets go of the lock.
+- `lock()` needs no `.unwrap()`. The std README says `lock` and `join` "return no `Result`, since a panic aborts".
+
+`main` starts it like this, in lines 35 to 38 of the same [main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/mutex/src/main.rs):
+
+```rust
+    let count = Arc::new(Mutex::new(0));
+    let other = count.clone();
+    thread::join(move || add_often(&other), || add_often(&count));
+    show(take(&count));
+```
+
+`thread::join` runs both closures and waits for them, so the count gets 100 added twice. The first line of the repo's [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/mutex/output):
+
+Output:
+
+```text
+200
+```
+
+Neither Java nor this plain `Mutex` rules out deadlock. The guide: "A plain `Mutex` doesn't need any proofs, but it may deadlock." A `Mutex<T, Leveled>` gives each lock a level, and then you can prove there's no deadlock, but only when `main` is `#[total]`. [Rattle Threads & Locks](/threads/) shows how.
+
+## Maven becomes Bazel
+
+There's no Maven Central. The guide says Rattle has no "procedural macros, build scripts or a package manager", and the README says it "doesn't provide any package registry". Each crate, Rattle's word for a module you build, has a `BUILD.bazel` file. From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
+
+```python
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "program",
+    deps = ["@rattle//library/std"],
+)
+```
+
+`rattle_binary` builds a program, and `deps` lists what it depends on. Building also verifies the crate, and the build fails unless every proof checks, apart from modules that the Bazel file lists as unproved. Tests are `#[test]` functions, much like JUnit's `@Test`, and a `rattle_test` rule runs them.
+
+## What will feel hard
+
+- **The borrow checker.** After years of a garbage collector, deciding who owns each value takes practice.
+- **Linear types.** Every value you declare must be used up, unless its type derives `Drop`.
+- **AnTT.** Contracts use a new notation, with `≡` for "equals" and functions called without parentheses.
+- **Proofs.** For most safe code, the compiler leaves you a list of goals, and a default tactic can try them. Raw pointers need a handwritten proof, which the guide calls "much more work".
+- **A small world.** No package manager, an incomplete standard library, x86-64 Linux only, and a compiler that takes "four to six hours" to build from source.
+
+## What you get in return
+
+The threat model is precise. Assuming that the trusted base is correct, every run of a verified executable:
+
+- has no undefined behavior, for any input and any thread schedule;
+- meets `main`'s contract, including never panicking if the contract says so;
+- terminates if `main` is total, no thread is starved, and Linux answers the runtime's calls.
+
+On top of that, a `requires` is checked at every call site when you build, not only when someone remembers `-ea`. You can skip proofs with `proved = False` while you iterate, but "Rattle makes no guarantees for these builds". And a buggy `max` can't get through a proved build with a contract that says otherwise. The limits are real, though. The trusted base includes the compiler's front end, AnTT and a model of x86 and Linux. A verified program "can still abort by running out of stack or heap". See [Rattle Limitations](/limitations/).
+
+:::note[A simple way to see it]
+Java finds an overflow or a broken precondition at run time, if it checks at all. Plain Rattle asks you to prove, when you build, that neither can happen.
+:::
+
+## Recap
+
+- Classes split into a `struct` for data and `impl` blocks for methods, and interfaces become traits.
+- Each value has one owner, the compiler drops it when the owner goes out of scope, and types are linear by default.
+- A value that may be missing is an `Option`, an expected error is a `Result`, and a panic ends the process.
+- Overflow and contracts are proved at build time, and a build that skips proofs comes with no guarantees.
+- Locks hold their data, and with leveled locks you can prove there's no deadlock.
+
+Next up: [Rattle for C# Developers](/rattle-for-csharp/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "In Rattle, where do a type's methods go?",
+			options: ["Inside the struct, like a Java class", "In an impl block", "In the BUILD.bazel file"],
+			answerIndex: 1,
+		},
+		{
+			question: "What does plain Rattle do with number + number on a u8?",
+			options: ["It asks for a proof that the sum fits", "It wraps around like Java", "It throws an exception"],
+			answerIndex: 0,
+		},
+		{
+			question: "Why does lock() need no unwrap() in Rattle?",
+			options: ["Because locks never fail", "Because the Mutex is leveled", "Because a panic aborts, so lock returns no Result"],
+			answerIndex: 2,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): contracts, proofs and how the language differs from Rust
+- [tests/first_programs/shapes/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/shapes/src/main.rt): the full shapes program, with traits
+- [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt): `max`, its contract and the rest of crate `a`
+- [The std README](https://github.com/anthropics/rattle/blob/main/rattle/library/std/README.md): the rules for threads, locks and joins
+- [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): what a verified build guarantees and trusts

@@ -5,149 +5,9 @@ description: "A walk through Rattle's word_frequency example: cleaning words, co
 
 import Quiz from '../../components/Quiz.astro';
 
-`word_frequency` reads a short paragraph, counts its words and prints a small report. It's one of the [first programs](/first-programs/), and it has a special place in the docs: Rattle's guide picks one of its functions as the example of ordinary Rust that gets proved safe with no extra work. This page reads the whole program and shows where that function fits.
+`word_frequency` reads a three-sentence paragraph about rain, a road and a lighthouse keeper, and counts its words. It prints how many words and sentences there are, the average word length and the longest word. Then it lists the five most common words, each with a bar of `#` signs, and finally the words that appear only once. It's one of the [first programs](/first-programs/), and it has a special place in the docs: Rattle's guide picks one of its functions as the example of ordinary Rust that gets proved safe with no extra work.
 
-## The text and a record type
-
-[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt)
-
-```rust
-#![dialect(Rust)]
-
-const TEXT: &str = "The rain fell on the roof, and the rain fell on the road. \
-The road was long, and the night was longer. \
-Was anyone still awake? Only the lighthouse keeper was!";
-
-#[derive(Debug)]
-struct WordCount {
-    word: String,
-    count: usize,
-}
-```
-
-`#![dialect(Rust)]` turns on the Rust dialect, as in every first program.
-
-`TEXT` is one string spread over three source lines. A `\` at the end of a line inside a string literal skips the line break, so the three lines join into one long string. Each line ends with a space before the `\`, which keeps the words apart.
-
-`WordCount` pairs a word with how many times it was seen. `#[derive(Debug)]` lets you print it with `{:?}`, although this program never does.
-
-## Cleaning up a word
-
-[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt)
-
-```rust
-fn normalize(word: &str) -> String {
-    word.chars()
-        .filter(|c| c.is_alphabetic())
-        .collect::<String>()
-        .to_lowercase()
-}
-```
-
-This is the function the guide quotes. It takes a borrowed `&str` and returns a new `String`:
-
-1. `chars()` walks the word one character at a time.
-2. `filter(|c| c.is_alphabetic())` keeps only letters, so `"roof,"` loses its comma and `"was!"` loses its `!`.
-3. `collect::<String>()` gathers what's left into a `String`. The `::<String>` part (Rust calls it the turbofish) says which collection to build.
-4. `to_lowercase()` makes `"The"` and `"the"` count as one word.
-
-The guide says Rattle proves this function "safe without any contracts or handwritten proofs." That's the whole promise of the dialect in one sentence.
-
-## Counting
-
-[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt)
-
-```rust
-fn count_words(words: &[String]) -> Vec<WordCount> {
-    let mut counts: Vec<WordCount> = Vec::new();
-    for word in words {
-        match counts.iter_mut().find(|entry| entry.word == *word) {
-            Some(entry) => entry.count += 1,
-            None => counts.push(WordCount {
-                word: word.clone(),
-                count: 1,
-            }),
-        }
-    }
-    counts
-}
-```
-
-`count_words` takes a slice of words and builds a list of counts. For each word, `iter_mut().find(...)` searches the list for an entry with the same word. `*word` turns the `&String` from the loop into a `String` so the two sides of `==` match.
-
-If an entry is found, its count goes up by one. If not, a new entry starts at 1, with `word.clone()` making a copy the entry can own.
-
-A linear search like this is slow on a big text, but for 31 words it's fine and easy to read. Notice `entry.count += 1`: in the dialect that's a checked addition, and an overflow would panic instead of needing a proof.
-
-## The first half of `main`
-
-[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt)
-
-```rust
-fn main() {
-    let words: Vec<String> = TEXT.split_whitespace().map(normalize).collect();
-    let sentences = TEXT.chars().filter(|c| matches!(c, '.' | '?' | '!')).count();
-    let letters: usize = words.iter().map(|w| w.len()).sum();
-
-    println!("Words: {}", words.len());
-    println!("Sentences: {sentences}");
-    println!(
-        "Average word length: {:.2}",
-        letters as f64 / words.len() as f64
-    );
-
-    if let Some(longest) = words.iter().max_by_key(|w| w.len()) {
-        println!("Longest word: {longest}");
-    }
-```
-
-- `split_whitespace()` cuts the text at spaces, and `map(normalize)` cleans each piece. You can pass the function's name straight to `map`, with no closure around it.
-- `sentences` counts the characters that end a sentence. `matches!(c, '.' | '?' | '!')` is a short way to test a value against several patterns.
-- `letters` adds up the length of every word. `len()` counts bytes, which is the same as letters here because the text is plain ASCII.
-- The average converts both numbers with `as f64` and divides. `{:.2}` prints two decimal places.
-- `max_by_key` finds the longest word. It returns an `Option`, because an empty list has no longest word, so `if let Some(longest)` handles that case.
-
-The division is worth a second look. In plain Rattle, arithmetic on floats needs a proof that the result isn't NaN (the "not a number" value). If `words` were empty, this would be `0.0 / 0.0`. The dialect allows NaN, so no proof is asked for here.
-
-## Sorting and the top five
-
-[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt)
-
-```rust
-    let mut counts = count_words(&words);
-    counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.word.cmp(&b.word)));
-
-    println!("\nMost common words:");
-    for (rank, entry) in counts.iter().take(5).enumerate() {
-        println!("{}. {:<8} {}", rank + 1, entry.word, "#".repeat(entry.count));
-    }
-```
-
-`sort_by` takes a closure that compares two entries. `b.count.cmp(&a.count)` has `b` first, which sorts from the highest count down. When two counts tie, `then_with` falls back to `a.word.cmp(&b.word)`, alphabetical order.
-
-The loop takes the first five entries and numbers them. `enumerate()` starts at 0, so the rank is printed as `rank + 1`. `{:<8}` pads the word to 8 characters, and `"#".repeat(entry.count)` draws a bar as long as the count.
-
-:::note[What the dialect's sort promises]
-In the dialect, `Ord` and sorting come from `std::lang::rust`, in loose versions with no laws attached. The dialect's README says the maps, sets, heap and sorting "are proved only safe". So the verdict tells you the sort won't corrupt memory. It doesn't tell you the list comes out sorted.
-:::
-
-## Words used once
-
-[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt)
-
-```rust
-    let once: Vec<&str> = counts
-        .iter()
-        .filter(|entry| entry.count == 1)
-        .map(|entry| entry.word.as_str())
-        .collect();
-    println!("\nUsed only once: {}", once.join(", "));
-}
-```
-
-This keeps the entries with a count of 1 and borrows each word as a `&str` with `as_str()`, so nothing is copied. `join(", ")` glues them into one line. Because `counts` is already sorted, ties included, these words come out in alphabetical order.
-
-## The output
+## What it prints
 
 The repo's expected output, from [tests/first_programs/word_frequency/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/expected.txt), is:
 
@@ -169,19 +29,186 @@ Most common words:
 Used only once: anyone, awake, keeper, lighthouse, long, longer, night, only, roof, still
 ```
 
-"the" shows up seven times once the capital T's are folded in. `and`, `fell` and `on` all have two, and they appear in alphabetical order because of the tie-break. `rain` and `road` also have two each, but the list stops at five.
+The report has three parts: four numbers about the text, the top five words, and the words used once. "the" wins with seven, because `The` with a capital T counts as the same word. The rest of this page reads [tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt) from top to bottom, in short pieces.
+
+## The text
+
+[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt), lines 4 to 8
+
+```rust
+#![dialect(Rust)]
+
+const TEXT: &str = "The rain fell on the roof, and the rain fell on the road. \
+The road was long, and the night was longer. \
+Was anyone still awake? Only the lighthouse keeper was!";
+```
+
+`#![dialect(Rust)]` turns on the [Rust dialect](/rust-dialect/), as in every first program.
+
+`TEXT` is one string spread over three source lines. A `\` at the end of a line inside a string literal skips the line break, so the three lines join into one long string. Each line ends with a space before the `\`, which keeps the last word of one line apart from the first word of the next.
+
+## A record for each word
+
+[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt), lines 10 to 14
+
+```rust
+#[derive(Debug)]
+struct WordCount {
+    word: String,
+    count: usize,
+}
+```
+
+`WordCount` pairs a word with how many times it was seen. `#[derive(Debug)]` would let you print one with `{:?}`, although this program never does.
+
+There's no `#[derive(Drop)]` here. In plain Rattle that would make `WordCount` a linear type, which can't simply go out of scope. In the dialect every type you declare can be dropped, so a list of `WordCount`s can go out of scope like any Rust value.
+
+## Cleaning up a word
+
+[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt), lines 16 to 21
+
+```rust
+fn normalize(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphabetic())
+        .collect::<String>()
+        .to_lowercase()
+}
+```
+
+This is the function the guide quotes. It takes a borrowed `&str` and returns a new `String`:
+
+1. `chars()` walks the word one character at a time.
+2. `filter(|c| c.is_alphabetic())` keeps only letters, so punctuation falls away.
+3. `collect::<String>()` gathers what's left into a `String`. The `::<String>` part (Rust calls it the turbofish) says which kind of collection to build.
+4. `to_lowercase()` makes `The` and `the` the same word.
+
+A few pieces of the text, before and after:
+
+| Piece of the text | After `normalize` |
+|---|---|
+| `The` | `the` |
+| `roof,` | `roof` |
+| `road.` | `road` |
+| `awake?` | `awake` |
+| `was!` | `was` |
+
+The guide says Rattle proves this function safe with no contracts and no handwritten proofs. That's the whole promise of the dialect in one small function: nothing about the output is proved, but no input can make it break memory.
+
+## Counting
+
+[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt), lines 23 to 35
+
+```rust
+fn count_words(words: &[String]) -> Vec<WordCount> {
+    let mut counts: Vec<WordCount> = Vec::new();
+    for word in words {
+        match counts.iter_mut().find(|entry| entry.word == *word) {
+            Some(entry) => entry.count += 1,
+            None => counts.push(WordCount {
+                word: word.clone(),
+                count: 1,
+            }),
+        }
+    }
+    counts
+}
+```
+
+`count_words` takes a slice of words, `&[String]`, and builds a list of counts. For each word, `iter_mut().find(...)` searches the list for an entry with the same word. `*word` follows the reference the loop gives you, so both sides of `==` are `String`s.
+
+If an entry is found, its count goes up by one. If not, a new entry starts at 1, and `word.clone()` makes a copy the entry can own. So the first `the` adds an entry with a count of 1, `rain`, `fell` and `on` add entries of their own, and the second `the` finds the first entry and bumps it to 2.
+
+A linear search like this is slow on a big text, since every word scans the whole list. For 31 words it's fine, and it's easy to read. Notice `entry.count += 1`: in the dialect that's a checked addition, and an overflow would panic instead of needing a proof.
+
+## Four numbers about the text
+
+[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt), lines 37 to 40
+
+```rust
+fn main() {
+    let words: Vec<String> = TEXT.split_whitespace().map(normalize).collect();
+    let sentences = TEXT.chars().filter(|c| matches!(c, '.' | '?' | '!')).count();
+    let letters: usize = words.iter().map(|w| w.len()).sum();
+```
+
+- `split_whitespace()` cuts the text at spaces, and `map(normalize)` cleans each piece. You can pass the function's name straight to `map`, with no closure around it.
+- `sentences` counts the characters that end a sentence. `matches!(c, '.' | '?' | '!')` is a short way to test a value against several patterns. The text has four: two full stops, a question mark and an exclamation mark.
+- `letters` adds up the length of every cleaned word. `len()` counts bytes, which is the same as letters here because the text is plain ASCII.
+
+[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt), lines 42 to 51
+
+```rust
+    println!("Words: {}", words.len());
+    println!("Sentences: {sentences}");
+    println!(
+        "Average word length: {:.2}",
+        letters as f64 / words.len() as f64
+    );
+
+    if let Some(longest) = words.iter().max_by_key(|w| w.len()) {
+        println!("Longest word: {longest}");
+    }
+```
+
+These lines print the first four lines of the report. The average converts both numbers with `as f64` and divides: the 31 words have 122 letters between them, and 122 / 31 is about 3.935. `{:.2}` rounds it to two decimal places, `3.94`.
+
+`max_by_key` finds the word with the largest length, which is `lighthouse` with 10 letters. It returns an `Option`, because an empty list has no longest word, so `if let Some(longest)` handles that case.
+
+The division deserves a second look. In plain Rattle, arithmetic on floats needs a proof that the result isn't NaN, the "not a number" value. If `words` were empty, this would be `0.0 / 0.0`, which is NaN. The dialect allows NaN, so no proof is asked for here.
+
+## Sorting and the top five
+
+[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt), lines 53 to 59
+
+```rust
+    let mut counts = count_words(&words);
+    counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.word.cmp(&b.word)));
+
+    println!("\nMost common words:");
+    for (rank, entry) in counts.iter().take(5).enumerate() {
+        println!("{}. {:<8} {}", rank + 1, entry.word, "#".repeat(entry.count));
+    }
+```
+
+`sort_by` takes a closure that compares two entries. The closure returns an `Ordering`: `Less`, `Equal` or `Greater`, which tells the sort whether `a` belongs before `b`, beside it or after it. `cmp` produces one of those. `b.count.cmp(&a.count)` has `b` first, which flips the usual order and sorts from the highest count down. `then_with` only runs its closure when the first comparison says `Equal`, so for two words with the same count it falls back to `a.word.cmp(&b.word)`, which is alphabetical order.
+
+That tie-break decides the top five. `the` has 7 and `was` has 4. Then five words have 2 each: `and`, `fell`, `on`, `rain` and `road`. In alphabetical order, `and`, `fell` and `on` come first, so they take places 3 to 5, and `rain` and `road` just miss out.
+
+The loop takes the first five entries and numbers them. `enumerate()` starts at 0, so the rank is printed as `rank + 1`. `\n` at the start of the heading prints a blank line first. `{:<8}` pads the word to 8 characters, and `"#".repeat(entry.count)` draws a bar as long as the count.
+
+:::note[What the dialect's sort promises]
+In the dialect, `Ord` and sorting come from `std::lang::rust`, in loose versions with no laws attached. The dialect's README says the maps, sets, heap and sorting "are proved only safe". So the verdict tells you the sort won't corrupt memory. It doesn't tell you the list comes out sorted.
+:::
+
+## Words used once
+
+[tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt), lines 61 to 67
+
+```rust
+    let once: Vec<&str> = counts
+        .iter()
+        .filter(|entry| entry.count == 1)
+        .map(|entry| entry.word.as_str())
+        .collect();
+    println!("\nUsed only once: {}", once.join(", "));
+}
+```
+
+This keeps the entries with a count of 1, and `as_str()` borrows each word as a `&str`, so nothing is copied. The type `Vec<&str>` says the same thing: `once` holds borrowed text that still lives inside `counts`, so the borrow checker won't let `counts` go away while `once` is in use. `join(", ")` glues the words into one line. Because `counts` is already sorted, and every one of these words has the same count, they come out in alphabetical order: ten words, from `anyone` to `still`.
 
 ## What Rattle proves here
 
-Like every first program, this one gets a verdict with no contract and no proof by hand. That verdict says the program is safe: no undefined behavior. The README is direct about the rest: "it may panic, run forever or print anything."
+Like every first program, this one gets a verdict with no contract and no proof by hand. That verdict says the program is safe: no undefined behavior, for any input. The first programs' README is direct about the rest: "it may panic, run forever or print anything."
 
-So nothing proves that there are 31 words, that the sort is right or that `normalize` really drops punctuation. The expected output above is your evidence for those. It's a record of what the program should print, not a proof.
+So nothing proves that there are 31 words, that the sort is right or that `normalize` really drops punctuation. The expected output is your evidence for those. It's a record of what the program should print, not a proof. If you wanted the build to promise, say, that `count_words` counts every word exactly once, you'd move it to plain Rattle and write a contract, which the [contracts lessons](/contracts/) cover.
 
 ## Recap
 
 - `normalize` keeps letters, lowercases them and returns a new `String`. The guide uses it to show code proved safe with no contracts.
 - `count_words` does a linear search, and its `+= 1` is a checked addition in the dialect.
 - The float division needs no NaN proof in the dialect, where a float may be NaN.
+- The tie-break in `sort_by` is why `and`, `fell` and `on` make the top five.
 - In the dialect, `Ord` and sorting are loose and "proved only safe", so the order of the output isn't proved.
 
 Next up: [Example: Grades](/example-grades/).

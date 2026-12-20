@@ -5,160 +5,9 @@ description: "A line-by-line walk through Rattle's bank example: accounts, trans
 
 import Quiz from '../../components/Quiz.astro';
 
-`bank` is one of the 26 [first programs](/first-programs/). It keeps a list of accounts, moves money between them and reports the transfers that fail. It's plain Rust: a struct, an enum for errors, `Result` and the `?` operator. Reading it closely shows how much Rust works unchanged in Rattle, and where the dialect's rules quietly step in.
+`bank` is one of the 26 [first programs](/first-programs/). It opens two accounts, one for Ines with 120.50 and one for Tomas with 30.00, and Ines sends Tomas 25.25. Then it tries three more transfers: one that's too big, one to an account that doesn't exist, and one of 5 cents. It reports each result, prints every balance and adds up the total. It's plain Rust, with a struct, an error enum, `Result` and the `?` operator, so reading it shows how much Rust works unchanged in Rattle and where the dialect's rules quietly step in.
 
-The whole program is [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt). This page walks through it in four parts.
-
-## An error type
-
-[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt)
-
-```rust
-#![dialect(Rust)]
-
-use std::fmt;
-
-#[derive(Debug)]
-enum BankError {
-    NoSuchAccount(u32),
-    InsufficientFunds { needed: u64, available: u64 },
-}
-
-impl fmt::Display for BankError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            BankError::NoSuchAccount(id) => write!(f, "no account with id {id}"),
-            BankError::InsufficientFunds { needed, available } => {
-                write!(f, "needed {} but had {}", dollars(*needed), dollars(*available))
-            }
-        }
-    }
-}
-
-impl std::error::Error for BankError {}
-```
-
-The first line is the only change the repo made to this program. `#![dialect(Rust)]` puts the whole file in the Rust dialect.
-
-`BankError` lists the two ways a transfer can fail. `NoSuchAccount(u32)` carries the id that wasn't found. `InsufficientFunds` is a struct-like variant with two named fields, so the message can say how much was needed and how much was there.
-
-The `Display` impl turns each error into a sentence. `match self` picks the variant, and `write!` works like `format!`, except that it writes into the formatter `f` instead of building a new `String`. Amounts are stored in cents, so the message calls `dollars` (defined below) to print them. `*needed` copies the number out of the reference that the pattern gave you.
-
-The empty `impl std::error::Error for BankError {}` marks `BankError` as an error type. You'll see why that matters in `main`.
-
-One thing is missing that plain Rattle would want. In plain Rattle a type you declare is **linear** by default: every value has to be used up exactly once, and simply letting it go out of scope is an error. You'd normally write `#[derive(Drop)]` to get Rust's usual behavior. The dialect does that for you, so `BankError` and the structs below can be dropped like in any Rust program.
-
-## Accounts and money
-
-[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt)
-
-```rust
-struct Account {
-    id: u32,
-    owner: String,
-    cents: u64,
-}
-
-#[derive(Default)]
-struct Bank {
-    accounts: Vec<Account>,
-}
-
-fn dollars(cents: u64) -> String {
-    format!("{}.{:02}", cents / 100, cents % 100)
-}
-```
-
-An `Account` has a number, an owner's name and a balance in cents. Keeping money as a whole number of cents, in a `u64`, avoids the rounding trouble you'd get with floats.
-
-`Bank` is just a `Vec<Account>`. `#[derive(Default)]` gives it a `Bank::default()` that starts with an empty list.
-
-`dollars` turns 12050 into `"120.50"`. `cents / 100` is the dollars and `cents % 100` is what's left. `{:02}` pads the cents to two digits, so 5 cents prints as `05`.
-
-In plain Rattle, `/` and `%` each create a **proof obligation**: something you must prove before the build passes, here that the divisor isn't zero. In the dialect they become checks at run time instead. A zero divisor would panic. With a divisor of 100 it never happens, but nobody had to prove that.
-
-## Opening accounts and moving money
-
-[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt)
-
-```rust
-impl Bank {
-    fn open(&mut self, owner: &str, cents: u64) -> u32 {
-        let id = self.accounts.len() as u32 + 1;
-        self.accounts.push(Account { id, owner: owner.to_string(), cents });
-        id
-    }
-
-    fn account_mut(&mut self, id: u32) -> Result<&mut Account, BankError> {
-        self.accounts
-            .iter_mut()
-            .find(|a| a.id == id)
-            .ok_or(BankError::NoSuchAccount(id))
-    }
-
-    fn transfer(&mut self, from: u32, to: u32, cents: u64) -> Result<(), BankError> {
-        // Make sure the destination exists before taking any money out.
-        self.account_mut(to)?;
-        let source = self.account_mut(from)?;
-        if source.cents < cents {
-            return Err(BankError::InsufficientFunds { needed: cents, available: source.cents });
-        }
-        source.cents -= cents;
-        self.account_mut(to)?.cents += cents;
-        Ok(())
-    }
-}
-```
-
-**`open`** numbers accounts from 1. `self.accounts.len()` is a `usize`, and `as u32` converts it. In the dialect, a cast between integers truncates, so a number too big for a `u32` would lose its high bits. The `+ 1` is checked: an overflow there would panic. `owner.to_string()` copies the borrowed `&str` into a `String` the account owns.
-
-**`account_mut`** looks up an account and hands back a mutable reference to it. `iter_mut()` walks the vector with `&mut` access, `find` stops at the first match, and `ok_or` turns the `Option` into a `Result`, with `NoSuchAccount(id)` as the error.
-
-**`transfer`** is the interesting one. Read it in order:
-
-1. `self.account_mut(to)?;` looks up the destination and throws the result away. Its only job is the `?`: if the account doesn't exist, the function returns the error before any money moves. The comment says exactly that.
-2. `let source = self.account_mut(from)?;` borrows the source account.
-3. If the balance is too small, it returns `InsufficientFunds` with both amounts.
-4. `source.cents -= cents;` takes the money out. It can't go below zero, because step 3 already checked.
-5. `self.account_mut(to)?.cents += cents;` looks the destination up a second time and adds the money.
-
-Why look `to` up twice? As in Rust, a value can be lent to one writer at a time. `source` is a mutable borrow of `self`, so the function can't take a second one while `source` is still in use. Once step 4 is done, `source` isn't needed again, and the second lookup is allowed.
-
-## Running it
-
-[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt)
-
-```rust
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut bank = Bank::default();
-    let ines = bank.open("Ines", 12_050);
-    let tomas = bank.open("Tomas", 3_000);
-
-    bank.transfer(ines, tomas, 2_525)?;
-
-    for (from, to, cents) in [(tomas, ines, 90_000), (ines, 7, 100), (tomas, ines, 5)] {
-        match bank.transfer(from, to, cents) {
-            Ok(()) => println!("moved {} from #{from} to #{to}", dollars(cents)),
-            Err(e) => println!("transfer failed: {e}"),
-        }
-    }
-
-    for account in &bank.accounts {
-        println!("#{} {:<8} {:>8}", account.id, account.owner, dollars(account.cents));
-    }
-    let total: u64 = bank.accounts.iter().map(|a| a.cents).sum();
-    println!("total: {}", dollars(total));
-    Ok(())
-}
-```
-
-`main` returns `Result<(), Box<dyn std::error::Error>>`. That's why `BankError` implements `Error`: the `?` after the first transfer can box it up and return it from `main`.
-
-Ines opens with 120.50 and Tomas with 30.00. The first transfer moves 25.25 to Tomas. Then the loop tries three more, and `match` prints each result. `{e}` uses the `Display` impl from the first part.
-
-The last loop prints a table. `{:<8}` pads the name on the right to 8 characters, and `{:>8}` right-aligns the amount. Finally `iter().map(|a| a.cents).sum()` adds every balance.
-
-`main` has no contract, and it calls `println!`. In a dialect crate's root that's allowed, because a `main` with no clause is treated as `#[unconfined]`, which means it may do any IO.
+## What it prints
 
 The repo's expected output, from [tests/first_programs/bank/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/expected.txt), is:
 
@@ -173,13 +22,218 @@ moved 0.05 from #2 to #1
 total: 150.50
 ```
 
-Tomas had 55.25 after the first transfer, so 900.00 fails. Account 7 doesn't exist. The 5 cents go through, and the total is 150.50, the same as at the start.
+The first three lines are the three transfers in the loop. The 900.00 transfer fails because Tomas has only 55.25, account 7 doesn't exist, and the 5 cents go through. The last three lines are the balances and their total. Notice that the total, 150.50, is what the two accounts started with. Keep that output in mind as you read the code: every line below helps produce part of it.
+
+The whole program is [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt). The rest of this page reads it from top to bottom in short pieces.
+
+## The error type
+
+[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 4 to 12
+
+```rust
+#![dialect(Rust)]
+
+use std::fmt;
+
+#[derive(Debug)]
+enum BankError {
+    NoSuchAccount(u32),
+    InsufficientFunds { needed: u64, available: u64 },
+}
+```
+
+The first line is the only change the repo made to this program. `#![dialect(Rust)]` puts the whole file in the [Rust dialect](/rust-dialect/).
+
+`use std::fmt;` brings the formatting module into scope, so the code below can write `fmt::Display` instead of the full path.
+
+`BankError` lists the two ways a transfer can fail. `NoSuchAccount(u32)` carries the id that wasn't found. `InsufficientFunds` has two named fields, like a small struct, so the message can say how much was needed and how much was there. `#[derive(Debug)]` lets you print an error with `{:?}`.
+
+[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 14 to 25
+
+```rust
+impl fmt::Display for BankError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BankError::NoSuchAccount(id) => write!(f, "no account with id {id}"),
+            BankError::InsufficientFunds { needed, available } => {
+                write!(f, "needed {} but had {}", dollars(*needed), dollars(*available))
+            }
+        }
+    }
+}
+
+impl std::error::Error for BankError {}
+```
+
+The `Display` impl turns each error into a sentence, which is what the first two output lines show. `match self` picks the variant. `write!` works like `format!`, except that it writes into the formatter `f` instead of building a new `String`. Amounts are stored in cents, so the message calls `dollars` (coming up next) to print them. `*needed` copies the number out of the reference that the pattern gave you.
+
+The empty `impl std::error::Error for BankError {}` marks `BankError` as an error type. You'll see why that matters in `main`.
+
+## Accounts and money
+
+[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 27 to 36
+
+```rust
+struct Account {
+    id: u32,
+    owner: String,
+    cents: u64,
+}
+
+#[derive(Default)]
+struct Bank {
+    accounts: Vec<Account>,
+}
+```
+
+An `Account` has a number, an owner's name and a balance in cents. Keeping money as a whole number of cents, in a `u64`, avoids the rounding trouble you'd get with floats. `Bank` is just a `Vec<Account>`, and `#[derive(Default)]` gives it a `Bank::default()` that starts with an empty list.
+
+Something is missing here that plain Rattle would want. In plain Rattle, a type you declare is **linear** by default: every value has to be used up exactly once, and letting it go out of scope is an error. You'd write `#[derive(Drop)]` to get Rust's usual behavior. The dialect does that for you, so `BankError`, `Account` and `Bank` can all be dropped like in any Rust program.
+
+[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 38 to 40
+
+```rust
+fn dollars(cents: u64) -> String {
+    format!("{}.{:02}", cents / 100, cents % 100)
+}
+```
+
+`dollars` turns 12050 into `"120.50"`. `cents / 100` is the dollars and `cents % 100` is what's left over. `{:02}` pads the cents to two digits, so 5 cents prints as `05`, which is how the third output line gets `0.05`.
+
+In plain Rattle, `/` and `%` each create a **proof obligation**: something you must prove before the build passes, here that the divisor isn't zero. In the dialect they become checks that run with the program, and a zero divisor would panic. With a divisor of 100 that never happens, but nobody had to prove it.
+
+## Opening an account
+
+[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 42 to 47
+
+```rust
+impl Bank {
+    fn open(&mut self, owner: &str, cents: u64) -> u32 {
+        let id = self.accounts.len() as u32 + 1;
+        self.accounts.push(Account { id, owner: owner.to_string(), cents });
+        id
+    }
+```
+
+`open` numbers accounts from 1, so Ines gets `#1` and Tomas gets `#2`. Read it a line at a time:
+
+1. `self.accounts.len()` is a `usize`, and `as u32` converts it. In the dialect, a cast between integers truncates, so a number too big for a `u32` would lose its high bits instead of needing a proof. The `+ 1` is checked, and an overflow there would panic.
+2. `owner.to_string()` copies the borrowed `&str` into a `String` the account owns. `Account { id, owner: ..., cents }` uses Rust's shorthand: `id` alone means `id: id`.
+3. The last line, `id`, has no semicolon, so it's the value the function returns.
+
+## Finding an account
+
+[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 49 to 54
+
+```rust
+    fn account_mut(&mut self, id: u32) -> Result<&mut Account, BankError> {
+        self.accounts
+            .iter_mut()
+            .find(|a| a.id == id)
+            .ok_or(BankError::NoSuchAccount(id))
+    }
+```
+
+`account_mut` looks up an account and hands back a mutable reference to it, so the caller can change its balance. `iter_mut()` walks the vector with `&mut` access, and `find` stops at the first account whose id matches. `find` returns an `Option`: `Some` with the account, or `None`. `ok_or` turns that into a `Result`, with `NoSuchAccount(id)` as the error for `None`. That's where the second output line comes from.
+
+## Moving money
+
+[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 56 to 66
+
+```rust
+    fn transfer(&mut self, from: u32, to: u32, cents: u64) -> Result<(), BankError> {
+        // Make sure the destination exists before taking any money out.
+        self.account_mut(to)?;
+        let source = self.account_mut(from)?;
+        if source.cents < cents {
+            return Err(BankError::InsufficientFunds { needed: cents, available: source.cents });
+        }
+        source.cents -= cents;
+        self.account_mut(to)?.cents += cents;
+        Ok(())
+    }
+```
+
+This is the most interesting function. Read it in order:
+
+1. `self.account_mut(to)?;` looks up the destination and throws the result away. Its only job is the `?`: if the account doesn't exist, the function returns that error before any money moves. The comment says exactly that.
+2. `let source = self.account_mut(from)?;` borrows the source account.
+3. If the balance is too small, it returns `InsufficientFunds` with both amounts.
+4. `source.cents -= cents;` takes the money out. It can't go below zero, because step 3 already checked. In the dialect, the `-=` is still checked as it runs, and an underflow would panic.
+5. `self.account_mut(to)?.cents += cents;` looks the destination up a second time and adds the money.
+6. `Ok(())` reports success. `()` is the empty value, since there's nothing else to return.
+
+Why look `to` up twice? As in Rust, a value can be lent to one writer at a time. `source` is a mutable borrow of `self`, so the function can't take a second one while `source` is still in use. Once step 4 is done, `source` isn't needed again, and the second lookup is allowed.
+
+## The start of `main`
+
+[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 69 to 74
+
+```rust
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut bank = Bank::default();
+    let ines = bank.open("Ines", 12_050);
+    let tomas = bank.open("Tomas", 3_000);
+
+    bank.transfer(ines, tomas, 2_525)?;
+```
+
+`main` returns a `Result`, as it can in Rust, so it's allowed to stop early with an error. That's why `BankError` implements `Error`: the `?` after the first transfer can turn a `BankError` into a `Box<dyn std::error::Error>` and return it from `main`.
+
+The underscores in `12_050` are only there to make the number easy to read. Ines opens with 120.50 and Tomas with 30.00. The first transfer moves 25.25 from Ines to Tomas, and it succeeds, so the `?` passes straight through and nothing is printed.
+
+## Three more transfers
+
+[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 76 to 81
+
+```rust
+    for (from, to, cents) in [(tomas, ines, 90_000), (ines, 7, 100), (tomas, ines, 5)] {
+        match bank.transfer(from, to, cents) {
+            Ok(()) => println!("moved {} from #{from} to #{to}", dollars(cents)),
+            Err(e) => println!("transfer failed: {e}"),
+        }
+    }
+```
+
+The loop walks an array of three tuples, and each one is unpacked into `from`, `to` and `cents`. This time `main` doesn't use `?`. It uses `match` to print a line for each outcome, so a failed transfer doesn't end the program. `{e}` prints the error through the `Display` impl from the start of the file.
+
+Here's how the money moves, step by step:
+
+| Step | Ines (#1) | Tomas (#2) | Printed |
+|---|---|---|---|
+| Accounts opened | 120.50 | 30.00 | Nothing |
+| Ines sends Tomas 25.25 | 95.25 | 55.25 | Nothing |
+| Tomas tries to send 900.00 | 95.25 | 55.25 | `transfer failed: needed 900.00 but had 55.25` |
+| Ines tries to send 1.00 to #7 | 95.25 | 55.25 | `transfer failed: no account with id 7` |
+| Tomas sends Ines 0.05 | 95.30 | 55.20 | `moved 0.05 from #2 to #1` |
+
+The second failure happens at step 1 of `transfer`: account 7 is checked before Ines's balance is even read.
+
+## The balances
+
+[tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 83 to 89
+
+```rust
+    for account in &bank.accounts {
+        println!("#{} {:<8} {:>8}", account.id, account.owner, dollars(account.cents));
+    }
+    let total: u64 = bank.accounts.iter().map(|a| a.cents).sum();
+    println!("total: {}", dollars(total));
+    Ok(())
+}
+```
+
+The first loop prints a small table. `{:<8}` pads the name on the right to 8 characters, and `{:>8}` right-aligns the amount in 8, which is why the two balances line up. `&bank.accounts` borrows the list, so the loop reads it without taking it.
+
+`iter().map(|a| a.cents).sum()` adds every balance. The `: u64` on `total` tells `sum` which type to produce. The last line, `Ok(())`, tells the caller that `main` finished without an error.
+
+`main` has no contract, and it calls `println!`. In a dialect crate's root that's allowed, because a `main` with no clause is treated as `#[unconfined]`, which means it may do any IO.
 
 ## What Rattle proves here
 
-Only safety. The first programs' README says each one "gets a verdict with no contract and no proof by hand", and that "the verdict says only that the program is safe: it may panic, run forever or print anything."
+Only safety. The first programs' README says each one gets a verdict with no contract and no proof by hand, so "the verdict says only that the program is safe: it may panic, run forever or print anything."
 
-So the verdict says there's no undefined behavior. It doesn't say that `transfer` keeps the total the same, or that it refuses an overdraft. The code is written to do both, and the output agrees, but nothing proves it. To get proofs like that you'd move the code to plain Rattle and give it contracts, which the [contracts lessons](/contracts/) cover.
+So the verdict says there's no undefined behavior. It doesn't say that `transfer` keeps the total the same, or that it refuses an overdraft. The code is written to do both, and the output agrees, but nothing proves it. To get proofs like that, you'd move the code to plain Rattle and give it contracts, which the [contracts lessons](/contracts/) cover.
 
 :::tip[Building it fast, with no proofs]
 Rattle's README uses this very program to show a build that skips proofs:
@@ -195,13 +249,13 @@ build/rattle build --unproved --crate-name bank --output build/bank \
 build/bank
 ```
 
-It's the quickest way to try an edit. Be clear on what you give up: the README says "Rattle makes no guarantees for these builds, and even safe code can corrupt memory."
+The first command builds the standard library's crates. The second compiles `bank` with `--unproved`, and the last one runs it. It's the quickest way to try an edit. Be clear on what you give up: the README says "Rattle makes no guarantees for these builds, and even safe code can corrupt memory."
 :::
 
 ## Recap
 
 - `bank` is ordinary Rust: an error enum with `Display`, a `Vec` of accounts, and `Result` with `?`.
-- In the dialect, `/`, `%`, `+` and `-=` are checked at run time instead of needing proofs, and casts between integers truncate.
+- In the dialect, `/`, `%`, `+` and `-=` are checked as the program runs instead of needing proofs, and casts between integers truncate.
 - The dialect lets your types be dropped without `#[derive(Drop)]`, and lets a `main` with no clause print.
 - `transfer` looks the destination up twice because only one mutable borrow can be live at a time.
 - The verdict proves the program safe. It doesn't prove the balances are right.
@@ -219,7 +273,7 @@ Next up: [Example: Word Frequency](/example-word-frequency/).
 		},
 		{
 			question: "In the dialect, what happens to cents / 100 instead of a proof obligation?",
-			options: ["It is rewritten as a float division", "It becomes a run-time check that would panic on a zero divisor", "It is skipped entirely"],
+			options: ["It is rewritten as a float division", "It becomes a check that would panic on a zero divisor", "It is skipped entirely"],
 			answerIndex: 1,
 		},
 		{

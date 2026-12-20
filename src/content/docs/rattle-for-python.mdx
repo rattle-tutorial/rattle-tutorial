@@ -1,0 +1,445 @@
+---
+title: Rattle for Python Developers
+description: "Rattle explained for Python developers: types, ownership, Option, Result, contracts and proofs, each shown next to the Python you already write."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+This page is for you if you write Python and want to know what Rattle would feel like. Rattle is close to Rust, so several things will be new at once: types the compiler checks, values with one owner, and errors that come back as values. On top of that, Rattle asks you to prove things that Python only checks while the program runs. Each section puts a short Python snippet next to real Rattle code from the official repo.
+
+Be clear about the trade first. Python is mature, runs nearly everywhere and has a huge set of libraries. Rattle is a research preview: its README says "Rattle only supports x86-64 Linux", and its standard library is incomplete. The Python output on this page comes from Python 3.11.
+
+## The big picture
+
+| Idea | Python | Rattle |
+|---|---|---|
+| Types | Checked while the program runs. Type hints aren't enforced. | Checked by the compiler before the program runs |
+| Memory | Reference counting plus a garbage collector | Each value has one owner, and the compiler drops it when the owner goes out of scope |
+| Sharing | Any number of names can change the same list | Many readers with `&`, or one writer with `&mut` |
+| A missing value | `None`, in any variable | `Option<T>`: either `Some(value)` or `None` |
+| Errors | Exceptions, caught with `try` | `Result<T, E>` for errors you expect. A panic ends the process. |
+| Integers | Unlimited size | Fixed sizes such as `u8`. Plain Rattle asks you to prove there's no overflow. |
+| `assert` | Runs with the program, removed by `python -O` | `requires` and `ensures`: proved when you build, never run |
+| Packages | pip and PyPI | Bazel, with no package manager or registry |
+
+## Types are checked before the program runs
+
+In Python, a type hint is a note for tools and readers. The [typing docs](https://docs.python.org/3/library/typing.html) say it plainly: "The Python runtime does not enforce function and variable type annotations." So this file runs, and the mistake shows up only when the bad line executes.
+
+```python
+def dollars(cents: int) -> str:
+    return f"{cents // 100}.{cents % 100:02}"
+
+print(dollars(15050))
+try:
+    print(dollars("15050"))
+except TypeError as error:
+    print("TypeError:", error)
+```
+
+Output:
+
+```text
+150.50
+TypeError: unsupported operand type(s) for //: 'str' and 'int'
+```
+
+Here's the same helper in Rattle. From [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 38 to 40:
+
+```rust
+fn dollars(cents: u64) -> String {
+    format!("{}.{:02}", cents / 100, cents % 100)
+}
+```
+
+- `cents: u64` says the argument is an unsigned 64-bit integer, a whole number from 0 up. It's not a hint. Rattle's type system follows Rust's, so the compiler checks every call against this signature, and a call that passes text never gets built.
+- `-> String` is the return type: text that the function owns and hands to its caller.
+- `format!` does the job of an f-string, and `{:02}` pads the cents to two digits.
+
+The bank program prints its balances with it. The last three lines of the repo's [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/expected.txt):
+
+Output:
+
+```text
+#1 Ines        95.30
+#2 Tomas       55.20
+total: 150.50
+```
+
+Every first program starts with `#![dialect(Rust)]`, which turns on the Rust dialect: ordinary Rust rules, where an overflow or a bad index panics instead of needing a proof. [Rattle Rust Dialect](/rust-dialect/) covers it.
+
+## One owner, and borrowing with `&` and `&mut`
+
+Python lets any number of names point at the same object. Change it through one name, and every name sees the change.
+
+```python
+owners = ["Ines"]
+same = owners
+same.append("Tomas")
+print(owners)
+print(same is owners)
+```
+
+Output:
+
+```text
+['Ines', 'Tomas']
+True
+```
+
+You never say who owns that list. CPython counts references, and its [garbage collector](https://docs.python.org/3/library/gc.html) "supplements the reference counting" to clean up what nothing points at any more.
+
+Rattle works like Rust. In the guide's words, each value has a single owner, who can lend it "to many readers with `&` or to one writer with `&mut`". When the owner goes out of scope, the compiler drops the value. Here's the method that opens a bank account, from the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 43 to 47:
+
+```rust
+    fn open(&mut self, owner: &str, cents: u64) -> u32 {
+        let id = self.accounts.len() as u32 + 1;
+        self.accounts.push(Account { id, owner: owner.to_string(), cents });
+        id
+    }
+```
+
+- `&mut self` borrows the bank as its one writer. That's what allows the `push` onto `self.accounts`.
+- `owner: &str` borrows the name just to read it. The caller still owns it.
+- `owner.to_string()` makes a new `String` that the new `Account` owns, so the account doesn't depend on the caller's text staying around.
+
+So the Python surprise above can't happen by accident: to change the list, you need the one `&mut` borrow. Plain Rattle also goes a step further than Rust. A type you declare is linear by default, meaning each value has to be used up exactly once, and letting it go out of scope is a compile error. `#[derive(Drop)]` gives you Rust's usual behavior back, as [Rattle Linear Types & Drop](/linear-types/) explains.
+
+## `None` becomes `Option`
+
+In Python, any variable can hold `None`, and nothing reminds you to check it.
+
+```python
+def parse(line):
+    name, colon, rest = line.partition(":")
+    if not colon:
+        return None
+    return name.strip(), [int(s) for s in rest.split(",")]
+
+print(parse("Priya: 93, 88, 97"))
+student = parse("this line is broken")
+try:
+    print(student[0])
+except TypeError as error:
+    print("TypeError:", error)
+```
+
+Output:
+
+```text
+('Priya', [93, 88, 97])
+TypeError: 'NoneType' object is not subscriptable
+```
+
+The bug sits in the caller, a line away from where the `None` came from. Here's Rattle's version, from [tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 21 to 28:
+
+```rust
+    fn parse(line: &str) -> Option<Student> {
+        let (name, rest) = line.split_once(':')?;
+        let scores: Vec<u32> = rest.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        if scores.is_empty() {
+            return None;
+        }
+        Some(Student { name: name.trim().to_owned(), scores })
+    }
+```
+
+- `Option<Student>` means either `Some(student)` or `None`. It's a different type from `Student`, so a caller can't use it as a student without first deciding what to do with `None`.
+- `split_once(':')` returns an `Option` too. The `?` after it means "if this is `None`, return `None` from `parse` right now".
+- `|s| s.trim().parse().ok()` is a closure, like a Python `lambda`. It reads one score, and `.ok()` turns a failed read into `None`. `filter_map` keeps only the scores that worked.
+
+The program's data has six lines, one of them `this line is broken`. `main` keeps only the `Some` results with `DATA.lines().filter_map(Student::parse)`, so the [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/expected.txt) lists five students:
+
+Output:
+
+```text
+#  Name     Average  Best  Grade
+--------------------------------
+1  Priya       92.7    97  A
+2  Wanda       90.0    91  A
+3  Odile       84.7    90  B
+4  Marek       71.7    80  C
+5  Kenji       53.7    61  F
+```
+
+## Exceptions become `Result`, and a panic ends the program
+
+```python
+def transfer(cents, source, target, amount):
+    if cents[source] < amount:
+        raise ValueError(f"needed {amount} but had {cents[source]}")
+    cents[source] -= amount
+    cents[target] += amount
+
+cents = {"Ines": 9530, "Tomas": 5525}
+try:
+    transfer(cents, "Tomas", "Ines", 90000)
+except ValueError as error:
+    print("transfer failed:", error)
+```
+
+Output:
+
+```text
+transfer failed: needed 90000 but had 5525
+```
+
+Nothing in `transfer`'s signature says it can fail. In Rattle the failure is part of the return type. From the bank's [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 56 to 66:
+
+```rust
+    fn transfer(&mut self, from: u32, to: u32, cents: u64) -> Result<(), BankError> {
+        // Make sure the destination exists before taking any money out.
+        self.account_mut(to)?;
+        let source = self.account_mut(from)?;
+        if source.cents < cents {
+            return Err(BankError::InsufficientFunds { needed: cents, available: source.cents });
+        }
+        source.cents -= cents;
+        self.account_mut(to)?.cents += cents;
+        Ok(())
+    }
+```
+
+- `Result<(), BankError>` means either `Ok(())` or an `Err` holding a `BankError`. `()` means "nothing to return", like a Python function that ends without `return`.
+- `return Err(...)` plays the part of `raise`, but the error is an ordinary value.
+- `?` hands an error straight back to the caller. It's like letting an exception travel up, except you can see every place where it can happen.
+
+The caller handles each result with `match`, which has one arm for each shape the value can take. From the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 76 to 81:
+
+```rust
+    for (from, to, cents) in [(tomas, ines, 90_000), (ines, 7, 100), (tomas, ines, 5)] {
+        match bank.transfer(from, to, cents) {
+            Ok(()) => println!("moved {} from #{from} to #{to}", dollars(cents)),
+            Err(e) => println!("transfer failed: {e}"),
+        }
+    }
+```
+
+The first three lines of the repo's [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/expected.txt):
+
+Output:
+
+```text
+transfer failed: needed 900.00 but had 55.25
+transfer failed: no account with id 7
+moved 0.05 from #2 to #1
+```
+
+Rattle can also stop dead with a panic, but a panic isn't an exception. The guide: "There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors." No `except` catches it. So use `Result` for the errors you expect, and treat a panic as the end of the program. See [Rattle Panics](/panics/).
+
+## Integers have a size
+
+```python
+def double(number):
+    return number + number
+
+print(double(100))
+print(double(200))
+print(double(2 ** 64))
+```
+
+Output:
+
+```text
+200
+400
+36893488147419103232
+```
+
+[Python's integers](https://docs.python.org/3/library/stdtypes.html#numeric-types-int-float-complex) "have unlimited precision", so the number just grows. Rattle's integers have fixed sizes, and a `u8` holds 0 to 255. In plain Rattle, meaning outside the Rust dialect, nothing checks for overflow while the program runs. You prove it can't happen. From [tests/runner/halves/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/halves/src/lib.rt), lines 18 to 24:
+
+```rust
+    #[total]
+    fn double(number: u8) -> u8
+        requires { number < 128 }
+        ensures { result ≡ number + number }
+    {
+        number + number
+    }
+```
+
+- `number + number` could pass 255, so it creates a goal: a fact the build needs a proof of, here "this sum fits in a `u8`".
+- `requires { number < 128 }` makes the goal provable, since 127 + 127 = 254. In return, every caller has to prove that its number is below 128.
+- `ensures { result ≡ number + number }` promises what comes back. `≡` means "equals". Inside the braces, numbers are plain mathematical numbers, so this sum can't overflow.
+- `#[total]` promises that the function doesn't panic, and that it finishes.
+
+Division, shifts, indexing and casts work the same way, as [Rattle Operators](/operators/) shows. If you want wrapping on purpose, methods like `wrapping_add` do that.
+
+## `assert` becomes a contract
+
+Python's `assert` runs with the program, and it's optional. Start Python with `-O` and, in the [language reference](https://docs.python.org/3/reference/simple_stmts.html#the-assert-statement)'s words, "The current code generator emits no code for an assert statement when optimization is requested at compile time."
+
+```python
+def half(even: int) -> int:
+    assert even % 2 == 0, "needs an even number"
+    return even // 2
+
+for number in (8, 7):
+    try:
+        print(number, "->", half(number))
+    except AssertionError as error:
+        print(number, "-> AssertionError:", error)
+```
+
+With `python half.py`:
+
+Output:
+
+```text
+8 -> 4
+7 -> AssertionError: needs an even number
+```
+
+With `python -O half.py`, the check is gone:
+
+Output:
+
+```text
+8 -> 4
+7 -> 3
+```
+
+Same code, two behaviors. And the first run only caught the bad call because something happened to pass 7. Here's `half` in Rattle, from the same [lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/halves/src/lib.rt), lines 6 to 12:
+
+```rust
+#[total]
+pub fn half(even: u8) -> u8
+    requires { even % 2 ≡ 0 }
+    ensures { result + result ≡ even }
+{
+    even / 2
+}
+```
+
+- `requires { even % 2 ≡ 0 }` is the precondition, the same idea as the `assert`. What changes is who checks it, and when. The guide: "Each verified caller must prove `P`. Nothing checks it at run time." So a call with 7 doesn't fail at run time. It stops the build, because nobody can prove that 7 is even.
+- `ensures { result + result ≡ even }` is the postcondition. The build proves it once, for every even input, not only the ones you tried.
+- The text inside the braces is AnTT, the proof language that ships with Rattle. It never runs, so it costs nothing at run time. You can skip proofs with `proved = False` while you iterate, but then, in the guide's words, "Rattle makes no guarantees for these builds".
+
+If the body stops matching its contract, the build fails, so a contract is documentation that can't drift. [Rattle Contracts](/contracts/) goes further.
+
+## Tests check examples, proofs check every case
+
+```python
+import unittest
+
+def half(even):
+    return even // 2
+
+class HalfTest(unittest.TestCase):
+    def test_examples(self):
+        self.assertEqual(half(8), 4)
+        self.assertEqual(half(0), 0)
+        self.assertEqual(half(254), 127)
+
+unittest.main()
+```
+
+Output:
+
+```text
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+```
+
+pytest works the same way. A passing test tells you about the three inputs you wrote down, and nothing about 2, 98 or 200. Now a Rattle test, from the same [lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/halves/src/lib.rt), lines 26 to 35:
+
+```rust
+    /// It is proved to pass.
+    #[test]
+    #[total]
+    fn undoes_doubling() {
+        let mut number = 0;
+        while number < 128 {
+            assert!(half(double(number)) == number);
+            number += 1;
+        }
+    }
+```
+
+- `#[test]` marks a test. The runner's README says a test "passes if it returns".
+- `#[total]` says it can't panic. A failing `assert!` would panic, so the build has to prove that the assertion holds for every `number` from 0 to 127, before the test ever runs. That's what "It is proved to pass" means.
+- The loop's proof also needs an invariant (a fact true on every pass) and a measure (a number that shrinks on every pass), kept in a proof file. See [Rattle Proofs](/proofs/).
+
+A test without `#[total]` can still fail when it runs, like a Python one. But the same README adds: "Tests and their helpers are proved like any function, by every build of a proved crate."
+
+## pip becomes Bazel
+
+There's no `pip install`. The guide says Rattle has no "procedural macros, build scripts or a package manager", and the README adds that Rattle "currently assumes a monorepo-like setup driven by Bazel and doesn't provide any package registry." Each crate, Rattle's word for a package, has a `BUILD.bazel` file. This one is from [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
+
+```python
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "program",
+    deps = ["@rattle//library/std"],
+)
+```
+
+`rattle_binary` builds a program, and `deps` lists the crates it depends on, here the standard library. Building a crate also checks its proofs, and the build fails unless every one checks, apart from modules that the Bazel file lists as unproved.
+
+## What will feel hard
+
+- **Owning and borrowing.** Deciding who owns each value, and who may change it, will slow you down at first.
+- **Values you must use up.** Forgetting a value is an error unless its type derives `Drop`.
+- **A second notation.** AnTT calls functions without parentheses, so `specs.larger x y` means `larger(x, y)`, and it writes `≡` for "equals".
+- **Proofs.** For most safe code the compiler leaves you a list of goals. A default tactic, a command that searches for a proof, tries the ones you haven't proved yourself. Code with raw pointers needs a handwritten proof, which the guide calls "much more work".
+- **A small world.** No package manager, an incomplete standard library, and x86-64 Linux only. Building the compiler "takes four to six hours" and needs 32 GiB of memory.
+
+## What you get in return
+
+The threat model says that, assuming the trusted base is correct, every run of a verified executable:
+
+- has no undefined behavior, for any input and any thread schedule;
+- meets `main`'s contract, including never panicking if the contract says so;
+- terminates if `main` is total, no thread is starved, and Linux answers the runtime's calls.
+
+Day to day, the `half(7)` mistake shows up when you build, at every call site at once, and not when a user hits it. You don't read the proofs either, since AnTT checks them. To learn what a crate promises, the guide says "you only need to read its contracts, its `specs/`, the definitions that they import, and its Bazel file".
+
+It isn't magic. The trusted base includes the compiler's front end, AnTT and a model of x86 and Linux, and "A verified program can still abort by running out of stack or heap". [Rattle Limitations](/limitations/) lists the rest.
+
+:::note[A simple way to see it]
+Python finds a bad call when that line runs. Rattle finds it when you build, for every caller at once. You pay for that with more work up front.
+:::
+
+## Recap
+
+- The compiler checks Rattle's types, and each value has one owner that lends it with `&` or `&mut`.
+- A value that may be missing is an `Option`, and an expected error is a `Result`. A panic ends the process.
+- Plain Rattle doesn't check overflow at run time. Each risky operator becomes something to prove.
+- `requires` and `ensures` do the job of `assert`, but they're proved at build time for every call and never run.
+- Crates are built with Bazel, with no package manager, and Rattle only runs on x86-64 Linux.
+
+Next up: [Rattle for Java Developers](/rattle-for-java/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Who has to prove a requires clause in Rattle?",
+			options: ["Every verified caller of the function", "The test runner, while the tests run", "Nobody, it runs as a check like assert"],
+			answerIndex: 0,
+		},
+		{
+			question: "What happens when a Rattle program panics?",
+			options: ["An except block can catch it", "The process is killed with SIGILL", "The function returns None"],
+			answerIndex: 1,
+		},
+		{
+			question: "Why does double in the halves crate ask for a number below 128?",
+			options: ["Because tests only cover 128 cases", "Because Python integers have no limit", "So that number + number fits in a u8"],
+			answerIndex: 2,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): contracts, proofs and how the language differs from Rust
+- [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt): the whole bank program
+- [tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt): the grades program, with `Option`
+- [tests/runner/halves/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/halves/src/lib.rt): `half`, `double` and a proved test
+- [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): what a verified build guarantees and trusts

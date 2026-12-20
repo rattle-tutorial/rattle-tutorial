@@ -1,0 +1,461 @@
+---
+title: Rattle for C# Developers
+description: "Rattle explained for C# developers: match, ownership, Option, Result, checked math, Code Contracts and lock, each next to C# code you already know."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+This page is for you if you write C# and want to know what Rattle would feel like. Plenty will look familiar: static types, generics, pattern matching, lambdas and `async`. The new parts come from Rust, which Rattle follows closely: values with one owner, a type that says when a value may be missing, and errors returned as values. Then Rattle adds contracts that the build proves for every call. If you've seen .NET's old Code Contracts, the idea will ring a bell.
+
+Be fair to both sides. C# and .NET are mature, run on Windows, Linux and macOS, and come with a huge set of libraries on NuGet. Rattle is a research preview that, in its README's words, "only supports x86-64 Linux". The top-level README even lists, as an open question, how to make it easy to adopt Rattle "from other language ecosystems, like JavaScript, the JVM, and .NET". The C# output on this page comes from the .NET 11 SDK, running each snippet as a file-based app with `dotnet run`.
+
+## The big picture
+
+| Idea | C# | Rattle |
+|---|---|---|
+| Branching on a value | `switch` expressions and patterns | `match`, which must cover every case |
+| Memory | A garbage collector, plus `using` for `IDisposable` | Each value has one owner, and the compiler drops it when the owner goes out of scope |
+| A missing value | `null`, with nullable warnings | `Option<T>`: either `Some(value)` or `None` |
+| Errors | Exceptions, with no `throws` in the signature | `Result<T, E>` for errors you expect. A panic ends the process. |
+| Overflow | Wraps by default, throws under `checked` | Plain Rattle asks you to prove it can't happen |
+| Contracts | `Debug.Assert`, and Code Contracts on .NET Framework | `requires` and `ensures`, proved at build time |
+| Locks | `lock` on a separate object | A `Mutex` that holds the data it guards |
+| Packages | NuGet | Bazel, with no package manager or registry |
+
+## Switch expressions become `match`
+
+Here's a grade from an average, with a switch expression and [relational patterns](https://learn.microsoft.com/dotnet/csharp/language-reference/operators/patterns).
+
+```csharp
+int[] scores = [93, 88, 97];
+double average = scores.Average();
+
+char grade = Math.Round(average) switch
+{
+    >= 90 and <= 100 => 'A',
+    >= 80 => 'B',
+    >= 65 => 'C',
+    _ => 'F',
+};
+Console.WriteLine($"{average:F1} {grade}");
+```
+
+Output:
+
+```text
+92.7 A
+```
+
+And here's the same idea in Rattle, from [tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 30 to 41:
+
+```rust
+    fn average(&self) -> f64 {
+        self.scores.iter().sum::<u32>() as f64 / self.scores.len() as f64
+    }
+
+    fn grade(&self) -> Grade {
+        match self.average().round() as u32 {
+            90..=100 => Grade::A,
+            80..=89 => Grade::B,
+            65..=79 => Grade::C,
+            _ => Grade::F,
+        }
+    }
+```
+
+- These are methods on a `Student`. `&self` is the student, like `this`, and the `&` says the method only reads it.
+- `self.scores.iter().sum::<u32>()` adds up the scores, a bit like LINQ's `Sum()`. `as f64` converts to a 64-bit float, C#'s `double`.
+- `90..=100` is a range that includes both ends. `_` matches anything else, as the discard does in C#.
+
+The first rows of the repo's [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/expected.txt) show the same 92.7 and A for Priya, whose scores are 93, 88 and 97:
+
+Output:
+
+```text
+#  Name     Average  Best  Grade
+--------------------------------
+1  Priya       92.7    97  A
+```
+
+This file starts with `#![dialect(Rust)]`, which puts it in the Rust dialect. There, a float may be NaN, just as a C# `double` may. In plain Rattle, the guide says arithmetic on `f32` or `f64` needs a proof that "The result isn't NaN." [Rattle Rust Dialect](/rust-dialect/) covers the difference.
+
+## The garbage collector becomes ownership
+
+```csharp
+string Normalize(string word) =>
+    new string(word.Where(char.IsLetter).ToArray()).ToLowerInvariant();
+
+string word = "Lighthouse!";
+Console.WriteLine(Normalize(word));
+Console.WriteLine(word);
+```
+
+Output:
+
+```text
+lighthouse
+Lighthouse!
+```
+
+You never think about who owns `word`. In .NET, the [garbage collector](https://learn.microsoft.com/dotnet/standard/garbage-collection/fundamentals) "serves as an automatic memory manager", and it reclaims the old string once nothing uses it. Here's Rattle's version, from [tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt), lines 16 to 21:
+
+```rust
+fn normalize(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphabetic())
+        .collect::<String>()
+        .to_lowercase()
+}
+```
+
+- `word: &str` borrows the text. The function may read it but not change it, and the caller still owns it.
+- `-> String` returns new text that the caller owns from then on.
+- `|c| c.is_alphabetic()` is a closure, like the C# lambda `c => char.IsLetter(c)`. `collect` gathers the letters into a `String`, much as `ToArray()` and `new string(...)` do.
+
+The guide says Rattle proves this function safe "without any contracts or handwritten proofs". The program runs every word of its text through it, and its [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/expected.txt) has this line:
+
+Output:
+
+```text
+Longest word: lighthouse
+```
+
+In the guide's words, each value has a single owner, who can lend it "to many readers with `&` or to one writer with `&mut`". When the owner goes out of scope, the compiler drops the value. The closest thing in C# is `using`: "When control leaves the block of the using statement, the acquired IDisposable instance is disposed," says the [C# reference](https://learn.microsoft.com/dotnet/csharp/language-reference/statements/using). Plain Rattle goes further: a type you declare is linear by default, so each value has to be used up exactly once, and forgetting one is a compile error. `#[derive(Drop)]` gives you ordinary dropping back, as [Rattle Linear Types & Drop](/linear-types/) explains.
+
+## Nullable reference types become `Option`
+
+```csharp
+string? FindOwner(int id) => id == 1 ? "Ines" : null;
+
+string? owner = FindOwner(7);
+try
+{
+    Console.WriteLine(owner.Length);
+}
+catch (NullReferenceException error)
+{
+    Console.WriteLine(error.Message);
+}
+```
+
+Output:
+
+```text
+Object reference not set to an instance of an object.
+```
+
+The build did warn: `warning CS8602: Dereference of a possibly null reference.` But it's a warning, and the program ran anyway. The [docs](https://learn.microsoft.com/dotnet/csharp/fundamentals/null-safety/nullable-reference-types) are clear about why: "The runtime behavior of your program is unchanged. Nullable reference types are entirely a compile-time feature." In Rattle, a value that may be missing has its own type. From the grades [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt), lines 21 to 28:
+
+```rust
+    fn parse(line: &str) -> Option<Student> {
+        let (name, rest) = line.split_once(':')?;
+        let scores: Vec<u32> = rest.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        if scores.is_empty() {
+            return None;
+        }
+        Some(Student { name: name.trim().to_owned(), scores })
+    }
+```
+
+- `Option<Student>` means either `Some(student)` or `None`. It's a different type from `Student`, so there's no way to read `.name` off it until you've dealt with `None`. That's an error, not a warning.
+- `split_once(':')` returns an `Option` too. The `?` after it means "if this is `None`, return `None` from `parse` right now". It's a bit like `?.` in C#, except it returns from the whole function.
+- `.ok()` turns a score that doesn't parse into `None`, and `filter_map` keeps only the ones that worked.
+
+The data has a line that says `this line is broken`, and `parse` gives `None` for it, so that line never shows up in the program's table.
+
+## Exceptions become `Result`
+
+```csharp
+void Transfer(Dictionary<string, long> cents, string from, string to, long amount)
+{
+    if (cents[from] < amount)
+        throw new InvalidOperationException($"needed {amount} but had {cents[from]}");
+    cents[from] -= amount;
+    cents[to] += amount;
+}
+
+var cents = new Dictionary<string, long> { ["Ines"] = 9530, ["Tomas"] = 5525 };
+try { Transfer(cents, "Tomas", "Ines", 90000); }
+catch (InvalidOperationException error) { Console.WriteLine($"transfer failed: {error.Message}"); }
+```
+
+Output:
+
+```text
+transfer failed: needed 90000 but had 5525
+```
+
+C# has no `throws` clause, so nothing in `Transfer`'s signature says it can fail. In Rattle the failure is part of the return type. From [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 56 to 66:
+
+```rust
+    fn transfer(&mut self, from: u32, to: u32, cents: u64) -> Result<(), BankError> {
+        // Make sure the destination exists before taking any money out.
+        self.account_mut(to)?;
+        let source = self.account_mut(from)?;
+        if source.cents < cents {
+            return Err(BankError::InsufficientFunds { needed: cents, available: source.cents });
+        }
+        source.cents -= cents;
+        self.account_mut(to)?.cents += cents;
+        Ok(())
+    }
+```
+
+- `Result<(), BankError>` is either `Ok(())`, success with nothing to return, like `void`, or an `Err` holding a `BankError`.
+- `return Err(...)` takes the place of `throw`, but the error is a plain value.
+- `?` passes an error up to the caller, like an exception that isn't caught, except you can see each place it can happen.
+
+The caller handles both cases with `match`. From the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 76 to 81:
+
+```rust
+    for (from, to, cents) in [(tomas, ines, 90_000), (ines, 7, 100), (tomas, ines, 5)] {
+        match bank.transfer(from, to, cents) {
+            Ok(()) => println!("moved {} from #{from} to #{to}", dollars(cents)),
+            Err(e) => println!("transfer failed: {e}"),
+        }
+    }
+```
+
+The first three lines of the repo's [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/expected.txt):
+
+Output:
+
+```text
+transfer failed: needed 900.00 but had 55.25
+transfer failed: no account with id 7
+moved 0.05 from #2 to #1
+```
+
+Rattle also has panics, and they aren't exceptions. The guide: "There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors." No `catch` stops one. See [Rattle Panics](/panics/).
+
+## `checked` arithmetic becomes a proof
+
+```csharp
+byte Double(byte number) => (byte)(number + number);
+byte CheckedDouble(byte number) => checked((byte)(number + number));
+
+Console.WriteLine(Double(100));
+Console.WriteLine(Double(200));
+try
+{
+    Console.WriteLine(CheckedDouble(200));
+}
+catch (OverflowException error)
+{
+    Console.WriteLine(error.Message);
+}
+```
+
+Output:
+
+```text
+200
+144
+Arithmetic operation resulted in an overflow.
+```
+
+By [default](https://learn.microsoft.com/dotnet/csharp/language-reference/statements/checked-and-unchecked), C# runs integer math unchecked, where "the operation result is truncated by discarding any high-order bits that don't fit in the destination type." So 400 became 144. With `checked`, you get an exception instead. Plain Rattle, meaning Rattle outside the Rust dialect, does neither. Nothing checks at run time, and you prove the overflow can't happen. From [tests/runner/halves/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/halves/src/lib.rt), lines 18 to 24:
+
+```rust
+    #[total]
+    fn double(number: u8) -> u8
+        requires { number < 128 }
+        ensures { result ≡ number + number }
+    {
+        number + number
+    }
+```
+
+- `u8` is C#'s `byte`, 0 to 255. `number + number` creates a goal: a fact the build must prove, here that the sum fits.
+- `requires { number < 128 }` makes it provable, since 127 + 127 = 254. Every caller now has to prove that its number is below 128.
+- `ensures { result ≡ number + number }` promises the result. `≡` means "equals", and inside the braces numbers are mathematical, so this sum can't overflow.
+- `#[total]` promises no panic, and that the function finishes.
+
+So `double(200)` doesn't wrap and doesn't throw. It stops the build, because nobody can prove 200 is below 128. Division, shifts, indexing and casts work the same way, as [Rattle Operators](/operators/) shows.
+
+## Code Contracts and `Debug.Assert` become real contracts
+
+.NET Framework had Code Contracts. The calls still compile today:
+
+```csharp
+using System.Diagnostics.Contracts;
+
+int Max(int x, int y)
+{
+    Contract.Ensures(Contract.Result<int>() >= x && Contract.Result<int>() >= y);
+    return x < y ? x : y; // a bug: this picks the smaller number
+}
+
+Console.WriteLine(Max(3, 7));
+```
+
+Output:
+
+```text
+3
+```
+
+Nothing caught the bug. The [Code Contracts docs](https://learn.microsoft.com/dotnet/framework/debug-trace-profile/code-contracts) say "Code contracts aren't supported in .NET 5+ (including .NET Core versions)", and most of these calls are only compiled when you define the symbol `CONTRACTS_FULL`. `Debug.Assert` is the other tool you might reach for, and its [docs](https://learn.microsoft.com/dotnet/api/system.diagnostics.debug.assert) say it "works only in debug builds". In Rattle, the contract is part of the function. From [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt), lines 24 to 29:
+
+```rust
+#[total]
+pub fn max(x: u8, y: u8) -> u8
+    ensures { result ≡ specs.larger x y }
+{
+    if x < y { y } else { x }
+}
+```
+
+The clause says the result equals `specs.larger x y`. `specs` is the crate's own library of definitions, written in AnTT, the proof language that ships with Rattle. AnTT calls functions without parentheses, so this reads like `larger(x, y)`. The definition, from [tests/programs/separate/a/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/specs/Lib.antt), lines 4 to 9:
+
+```text
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+abbrev pub larger : ℕ → ℕ → ℕ
+larger x y = cond (ltb x y) y x
+```
+
+After the imports, `ℕ → ℕ → ℕ` says `larger` takes two natural numbers and returns one, and the last line says "if `x` is less than `y`, then `y`, otherwise `x`". The crate also has a short proof that `max` meets the clause, and AnTT checks it at every build. If the body picked the smaller number, as the C# one does, the goal would be false, no proof could check, and the build would fail, in the same way for every proved build. [Rattle Contracts](/contracts/) and [Rattle Proofs](/proofs/) go further.
+
+## `lock` becomes a `Mutex`
+
+```csharp
+int count = 0;
+var gate = new Lock();
+
+void AddOften()
+{
+    for (int i = 0; i < 100; i++)
+        lock (gate) { count += 1; }
+}
+
+Thread first = new(AddOften), second = new(AddOften);
+first.Start(); second.Start();
+first.Join(); second.Join();
+Console.WriteLine(count);
+```
+
+Output:
+
+```text
+200
+```
+
+The [`lock` statement](https://learn.microsoft.com/dotnet/csharp/language-reference/statements/lock) "ensures that at most only one thread executes its body at any moment in time." But `gate` and `count` are separate, so nothing stops other code from touching `count` without the lock. In Rattle, the data lives inside the `Mutex`. From [tests/programs/mutex/src/main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/mutex/src/main.rs), lines 9 to 20:
+
+```rust
+fn add(count: &Mutex<u32>) -> u32 {
+    let mut guard = count.lock();
+    *guard += 1;
+    drop(guard);
+    *count.lock()
+}
+
+fn add_often(count: &Mutex<u32>) {
+    for _ in 0..100 {
+        add(count);
+    }
+}
+```
+
+- `Mutex<u32>` holds the number, and you reach it through `count.lock()`, which returns a guard.
+- `*guard += 1` changes the number through the guard. `drop(guard)` releases the lock, the way leaving a `lock` block does.
+- `lock()` needs no `.unwrap()`. The std README says `lock` and `join` "return no `Result`, since a panic aborts".
+
+`main` runs it on two threads, in lines 35 to 38 of the same [main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/mutex/src/main.rs):
+
+```rust
+    let count = Arc::new(Mutex::new(0));
+    let other = count.clone();
+    thread::join(move || add_often(&other), || add_often(&count));
+    show(take(&count));
+```
+
+`thread::join` runs both closures and waits for them. The first line of the repo's [expected output](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/mutex/output) is the same 200:
+
+Output:
+
+```text
+200
+```
+
+Neither C#'s `lock` nor this plain `Mutex` rules out deadlock. The guide: "A plain `Mutex` doesn't need any proofs, but it may deadlock." A `Mutex<T, Leveled>` gives each lock a level, and then you can prove there's no deadlock, but only when `main` is `#[total]`. [Rattle Threads & Locks](/threads/) shows how.
+
+## NuGet becomes Bazel
+
+There's no `dotnet add package`. The guide says Rattle has no "procedural macros, build scripts or a package manager", and the README says it "doesn't provide any package registry". Instead of a `.csproj`, each crate, Rattle's word for a project, has a `BUILD.bazel` file. From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
+
+```python
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "program",
+    deps = ["@rattle//library/std"],
+)
+```
+
+`rattle_binary` builds a program, and `deps` lists what it depends on, like package references. Building also verifies the crate, and the build fails unless every proof checks, apart from modules that the Bazel file lists as unproved.
+
+## What will feel hard
+
+- **The borrow checker.** After years with a garbage collector, deciding who owns each value takes practice.
+- **Linear types.** Every value you declare must be used up, unless its type derives `Drop`.
+- **AnTT.** Contracts use a new notation, with `≡` for "equals" and functions called without parentheses.
+- **Proofs.** For most safe code, the compiler leaves you a list of goals, and a default tactic can try them. Raw pointers need a handwritten proof, which the guide calls "much more work".
+- **A small world.** No package manager, an incomplete standard library, x86-64 Linux only, and a compiler that takes "four to six hours" to build from source.
+
+## What you get in return
+
+The threat model is precise. Assuming that the trusted base is correct, every run of a verified executable:
+
+- has no undefined behavior, for any input and any thread schedule;
+- meets `main`'s contract, including never panicking if the contract says so;
+- terminates if `main` is total, no thread is starved, and Linux answers the runtime's calls.
+
+So the buggy `Max` above can't get through a proved build with a contract that says otherwise, and a `requires` is checked at every call site, whatever the configuration. You can skip proofs with `proved = False` while you iterate, but the guide is clear that "Rattle makes no guarantees for these builds". The limits are real, too. The trusted base includes the compiler's front end, AnTT and a model of x86 and Linux. A verified program "can still abort by running out of stack or heap". See [Rattle Limitations](/limitations/).
+
+:::note[A simple way to see it]
+You can ignore a nullable warning, and `Debug.Assert` and Code Contracts depend on how you build. Rattle's contracts are checked by every proved build, the same way each time.
+:::
+
+## Recap
+
+- `match` is Rattle's switch expression, and `&self` borrows the object a method runs on.
+- Each value has one owner, the compiler drops it when the owner goes out of scope, and types are linear by default.
+- A missing value is an `Option`, not a nullable warning. An expected error is a `Result`, and a panic ends the process.
+- Plain Rattle proves that arithmetic doesn't overflow, instead of wrapping or throwing.
+- Contracts are proved by every proved build. A build that skips proofs comes with no guarantees.
+
+Next up: [Rattle Get Started](/get-started/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "What does plain Rattle do with number + number on a u8 that might overflow?",
+			options: ["It wraps, like unchecked C#", "It throws an OverflowException", "It asks for a proof that the sum fits"],
+			answerIndex: 2,
+		},
+		{
+			question: "What is the closest Rattle match for a C# string? that may be null?",
+			options: ["Option of String", "A String with a warning", "A Result of String"],
+			answerIndex: 0,
+		},
+		{
+			question: "When is a Rattle ensures clause checked?",
+			options: ["Only in Debug builds", "When the crate is built, by its proof", "Only when CONTRACTS_FULL is defined"],
+			answerIndex: 1,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): contracts, proofs and how the language differs from Rust
+- [tests/first_programs/grades/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/grades/src/main.rt): the grades program, with `match` and `Option`
+- [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt): the bank program, with `Result` and borrowing
+- [The std README](https://github.com/anthropics/rattle/blob/main/rattle/library/std/README.md): the rules for threads, locks and joins
+- [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): what a verified build guarantees and trusts

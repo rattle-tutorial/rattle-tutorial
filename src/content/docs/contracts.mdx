@@ -1,15 +1,29 @@
 ---
 title: Rattle Contracts
-description: "What a Rattle contract is, how requires and ensures work, what a function with no contract still promises, and who has to prove each part."
+description: "What a Rattle contract is, how requires and ensures split the work, what a function with no contract still promises, and who proves each part."
 ---
 
 import Quiz from '../../components/Quiz.astro';
 
-A contract is the part of a Rattle function that says what it needs and what it gives back. The guide puts it in one line: "A contract states what a function assumes and what it guarantees." The compiler turns each contract into goals, and the build fails until every goal has a proof. This page covers the two clauses you'll write most, `requires` and `ensures`, what a function promises with no contract at all, and who proves which part.
+A contract is the part of a Rattle function that says what it needs and what it gives back. Think of the label on a phone charger: input 100 to 240 volts, output 5 volts. If you plug it into the wrong socket, that's on you. If the output is wrong, that's on the maker. A contract splits the work the same way, with one big difference: Rattle doesn't take the label on trust. The compiler turns every contract into **goals**, facts that somebody has to prove, and the build fails until each goal has a proof.
+
+This page covers the two clauses you'll write most, `requires` and `ensures`, what a function promises when it has no contract at all, and who proves which part.
+
+## A function before it has a contract
+
+Start with plain code. The programs in `tests/first_programs` are ordinary Rust programs, and none of them has a contract. Here's the greatest common divisor from the fraction program, [tests/first_programs/fraction_arithmetic/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/fraction_arithmetic/src/main.rt):
+
+```rust
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 { a.abs() } else { gcd(b, a % b) }
+}
+```
+
+This is just Rust, and Rattle builds it. The folder's [README](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/README.md) says each of these programs gets its **verdict**, the build's statement of what was proved, with no contract and no proof by hand. So that verdict only says the program is safe. It may still panic, run forever or print anything. Nothing in `gcd` promises which number comes back. A contract is how you add that promise.
 
 ## Your first contract
 
-Here's a function from crate `a` of the `separate` test program. It returns the larger of two bytes. From [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt):
+Here's a small contract from the guide, [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md). The same function lives in crate `a` of the `separate` test program.
 
 ```rust
 #[total]
@@ -20,15 +34,33 @@ pub fn max(x: u8, y: u8) -> u8
 }
 ```
 
-The signature and body are ordinary Rust. The new part is the line between them.
+The signature and the body are ordinary Rust. Here's what's new.
 
-- `ensures { ... }` is a **clause**. Clauses sit after the signature and any `where`, before the body, and the reference says they come "in any order".
-- The text inside the braces isn't Rattle code. It's a statement in AnTT, the proof language that ships with Rattle, and the guide says "it never runs".
+- `#[total]` is a **mark**, an attribute that promises how the function behaves: here, that it doesn't panic and does finish. Marks have their own lesson, [Rattle Total & Never Panics](/total-and-panics/).
+- `ensures { ... }` is a **clause**. Clauses go after the signature and any `where`, before the body. The reference says they may come in any order.
+- The text inside the braces isn't Rattle code. It's a statement written in AnTT, the proof language that ships with Rattle, and the guide is clear that "it never runs".
 - `result` is the value the function returns.
-- `≡` means "equals".
-- `specs.larger x y` applies `larger`, from the crate's own `specs/` folder, to `x` and `y`. AnTT applies functions without parentheses, so it's like `specs::larger(x, y)`.
+- `≡` means "is equal to". It states a fact about two values. It isn't code that runs `==`.
+- `specs.larger x y` applies the function `larger` to `x` and `y`. AnTT calls functions without parentheses or commas, so read it as `specs::larger(x, y)`.
 
-So the clause says: whatever comes back equals the larger of `x` and `y`. The `#[total]` above it is a separate promise, that the function doesn't panic and does finish, covered in [Rattle Total & Never Panics](/total-and-panics/).
+Put together, the clause says: whatever `max` returns equals the larger of `x` and `y`.
+
+Where does `larger` come from? Each crate keeps a folder called `specs/` with the words its contracts use. This is crate `a`'s file, [tests/programs/separate/a/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/specs/Lib.antt):
+
+```text
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+abbrev pub larger : ℕ → ℕ → ℕ
+larger x y = cond (ltb x y) y x
+```
+
+`ℕ` is the natural numbers: 0, 1, 2 and so on, with no upper limit. `larger : ℕ → ℕ → ℕ` says it takes two of them and returns one, and the guide reads the last line as `if x < y { y } else { x }`. [Rattle Specs](/specs/) goes through this file line by line.
+
+Why not call `max` itself inside the clause? A clause can't call Rattle functions, so the words it needs are defined in AnTT, in `specs/`.
+
+What does the build do with this? The guide says `max` has one goal: that its return value meets the `ensures`. While a goal is open, the build prints it along with what's known at that point in the code. Once every goal is proved, a passing build prints nothing about its proofs, apart from any axioms. Writing the proof itself is the subject of [Rattle Proofs](/proofs/).
 
 ## What a clause can see
 
@@ -42,23 +74,42 @@ A clause can't call your Rattle functions. The compiler gives it these names ins
 | `types` | Definitions the compiler generates for your types and constants, such as `types.LIMIT` |
 | The prelude | Common definitions for numbers, lists and logic |
 
-"Mathematical value" is the part to remember. In the guide's words, clauses work with mathematical values, "so a `u8` is a natural number and a `Vec` is a list." [Rattle Contract Notation](/contract-notation/) covers the symbols.
+"Mathematical value" is the part to remember. Inside a clause, a `u8` isn't eight bits in memory. It's a natural number, and a `Vec` is a list. That's why `larger` can work on `ℕ` while `max` works on `u8`. [Rattle Contract Notation](/contract-notation/) covers the symbols you'll meet.
 
 ## The baseline: a function with no contract
 
-A function with no clauses still makes a promise. The guide's table spells it out: "The function has no undefined behavior and does no IO except through its arguments or a static, but it may panic or never return."
+A function with no clauses and no marks still promises something. The guide's table sums it up: it has no undefined behavior and does no IO except through its arguments or a static, "but it may panic or never return."
 
-- **No undefined behavior.** Rattle "asks for a proof wherever the type system can't show that code is safe", so even a function with no clauses gets goals. Rattle doesn't check for overflow at run time, for example, so each `a + b` creates a goal that it doesn't overflow. See [Rattle Operators](/operators/).
-- **No IO of its own.** It can't print or open a file by itself, though the reference says it "may still do IO through what it is passed or finds in a static", such as a function pointer it was handed.
-- **It may panic or never return.** Nothing is promised about ending, or about the value it returns.
+- **No undefined behavior.** Rattle asks for a proof wherever the type system can't show that code is safe, so even a function with no clauses gets goals. For example, plain Rattle doesn't check for overflow at run time, so each `a + b` creates a goal that it doesn't overflow. See [Rattle Operators](/operators/).
+- **No IO of its own.** It can't print or open a file by itself. It may still do IO through something it's handed, such as a function pointer, or something it finds in a static. The code that made that pointer needs the permission instead.
+- **It may panic or never return.** Nothing is promised about finishing, or about the value it returns.
 
 That last point is why you write contracts. Safety comes with every proved build. Correctness is the part you have to ask for.
 
-One exception: in a crate whose root is a `.rs` file, or has `#![dialect(Rust)]` and a `main` with no clause, any function with no clause about IO is **unconfined**, so it may do any IO. That's how ordinary Rust code prints from anywhere.
+There's one exception to the "no IO" rule. If a crate's root is a `.rs` file, or has `#![dialect(Rust)]` and a `main` with no clause, then any function there with no clause about IO is **unconfined**: it may do any IO. That's how ordinary Rust code can print from anywhere, as the first programs do.
 
 ## requires: what the caller must prove
 
-An `ensures` is a promise from the function. A `requires` is a promise from the caller. This function from the `quadratic` program finds a root of `a x² + b x + c`. From [tests/programs/quadratic/roots/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/roots/src/lib.rt):
+An `ensures` is a promise from the function. A `requires` is a promise from whoever calls it. Here's a small example from a crate that has, in its own words, "one function for each form of clause", [tests/programs/by_hand/clauses/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/clauses/src/lib.rt):
+
+```rust
+pub fn halves(n: u8) -> (u8, u8)
+    requires small { n < 100 }
+    ensures sum { result.0 + result.1 ≡ n }
+    ensures ordered { result.0 ≤ result.1 }
+{
+    (n / 2, n - n / 2)
+}
+```
+
+- `requires small { n < 100 }` says every caller must show its argument is below 100. `small` is the clause's **name**. Names are optional, and they let a proof point at one clause among several. (The same crate also has a function called `small`, which you'll meet below. The two names are unrelated.)
+- The function returns a pair. In a clause, `result.0` and `result.1` are its two halves, just like in Rust.
+- `ensures sum` promises the two halves add up to `n`. `ensures ordered` promises the first is no bigger than the second.
+- When a function has several clauses of one kind, all of them apply.
+
+For `halves(7)` the body gives `(3, 4)`: they add up to 7, and 3 is no bigger than 4. The contract says that holds for every `n` a caller is allowed to pass.
+
+A bigger example finds a root of `a x² + b x + c`. From [tests/programs/quadratic/roots/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/roots/src/lib.rt):
 
 ```rust
 /// An operation on plain floats must be proved not to give a NaN. The bounds keep every product finite,
@@ -78,12 +129,12 @@ pub fn root(a: f64, b: f64, c: f64) -> Option<f64>
 }
 ```
 
-- The doc comment gives the reason. Every operation on a plain `f64` must be proved not to give a NaN, and huge inputs could make a product infinite.
-- The first `requires` asks that all three coefficients are moderate in size. `×` means "and". The programs README describes the same limits for the sibling program `solve`: coefficients "up to 2^500 and with `a` not 0".
-- The second `requires` asks that `a` isn't zero. When a function has several clauses of one kind, all of them apply.
-- The two `ensures` have names, `value` and `not_nan`. Names are optional. They let a proof point at one clause among several.
+- The doc comment gives the reason for the bounds. Every operation on a plain `f64` must be proved not to give a NaN, and huge inputs could make a product infinite.
+- The first `requires` asks that all three coefficients are moderate in size. `×` means "and". For the sibling program `solve`, the programs README puts the same limits in numbers: coefficients "up to 2^500 and with `a` not 0".
+- The second `requires` asks that `a` isn't zero.
+- The two `ensures` are named `value` and `not_nan`: the result is the spec's root, and it holds no NaN.
 
-The guide's rule is short: "Each verified caller must prove `P`." Nothing checks it at run time. So the body can count on moderate coefficients, and the burden moves to every call site. Here's one, from [tests/programs/quadratic/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/src/main.rt):
+The guide's rule is short: each verified caller must prove the `requires`, and nothing checks it at run time. So the body can count on moderate coefficients, and the work moves to every call site. Here's one, from [tests/programs/quadratic/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/src/main.rt):
 
 ```rust
 use roots::{exponent, root, root_or_nan};
@@ -104,7 +155,7 @@ fn main() -> u8
 }
 ```
 
-At `root(1.0, -5.0, 6.0)`, `main`'s proof has to show the three constants are moderate and `1.0` isn't zero. In return it gets `root`'s `ensures` as facts, which is how it proves `result ≡ 3`: `x² - 5x + 6` has the roots 2 and 3, and this formula picks 3. The test's `BUILD.bazel` expects exit status 3.
+At `root(1.0, -5.0, 6.0)`, `main`'s proof has to show the three constants are moderate and that `1.0` isn't zero. In return it gets `root`'s `ensures` as facts, and that's how it proves `result ≡ 3`: `x² - 5x + 6` has the roots 2 and 3, and this formula picks 3. The test's `BUILD.bazel` expects exit status 3.
 
 `root_or_nan` is the other design. It has no `requires`, so you can call it with anything. The price is its return type, a `MaybeNan<f64>`, which may hold a NaN. For `x² + 1`, which has no real root, it does.
 
@@ -115,7 +166,49 @@ At `root(1.0, -5.0, 6.0)`, `main`'s proof has to show the three constants are mo
 | `requires { P }` | Every verified caller, at each call | The function's own proof, from the start |
 | `ensures { Q }` | The function's proof, as a goal named `returns` | Every caller, as a fact after the call |
 
-You can see the second row in a real proof. Here's a function from crate `c` of `separate`, from [tests/programs/separate/c/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/src/main.rt):
+You can watch both rows at work in the same `clauses` crate. Right below `halves` in [tests/programs/by_hand/clauses/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/clauses/src/lib.rt) sit these two functions:
+
+```rust
+pub fn below(value: u8) -> u8
+    ghost limit: { ℕ }
+    requires { value < limit }
+    ensures { result < limit }
+{
+    value
+}
+
+pub fn small() -> u8
+    ensures { result < 5 }
+{
+    let (low, _) = halves(6);
+    below(low)
+}
+```
+
+`ghost limit: { ℕ }` is a **ghost parameter**: a parameter that only clauses see, so the body can't use it. The caller's `proofs/Invariants.antt` picks its value. For `small`, that's 5. From [tests/programs/by_hand/clauses/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/clauses/proofs/Invariants.antt):
+
+```text
+abbrev pub small {𝓁} : small-given {𝓁}
+small = record { below-ghosts = record { limit = 5 } }
+```
+
+Now `small` has to prove `below`'s `requires`: that `low < 5`. It can't run `halves` to find out what `low` is. All it has is `halves`'s contract. Here's the proof, from [tests/programs/by_hand/clauses/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/clauses/proofs/Lib.antt):
+
+```text
+pub small-below-requires : needs.small-below-requires-goal
+small-below-requires known = omega (known.halves-low.ensures.sum, known.halves-low.ensures.ordered)
+```
+
+- `small-below-requires` is the goal's name: in `small`, the `requires` of the call to `below`.
+- `known` holds the facts you may use at that point in the code.
+- `known.halves-low` is the call to `halves` whose result went into `low`. Its `.ensures.sum` and `.ensures.ordered` are the two named clauses, now facts: the halves add up to 6, and `low` is the smaller one.
+- `omega` is AnTT's tactic for linear arithmetic, sums and comparisons like these. From those two facts, it works out that `low` is at most 3, which is below 5.
+
+That's both rows of the table at once. `small` proves a `requires` for its callee, and it uses the `ensures` of another callee to do it. The same file also turns on the default tactic, which tries every goal you haven't answered yourself. That's why this is the only goal of `small` with a proof written out.
+
+## A contract is the interface between crates
+
+Callers' proofs see contracts, never bodies. The `separate` program builds on that across three crates. Here's a function from crate `c`, [tests/programs/separate/c/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/src/main.rt):
 
 ```rust
 #[total]
@@ -135,21 +228,22 @@ node = record {
 }
 ```
 
-Reading proofs is the subject of [Rattle Proofs](/proofs/), so look at just two things here. The goal for the `ensures` is called `returns`. And the proof is built from `known.new.ensures.value` and `known.new-2.ensures.value`, the `ensures` facts of the two calls named `new` in the body. The derivation README explains the naming: "a first clause with no name is `value`".
+Don't try to read all of it yet. Look for two things. The goal for the `ensures` is `returns`. And the proof is built from `known.new.ensures.value` and `known.new-2.ensures.value`, the `ensures` facts of the two calls named `new` in the body. A first clause with no name gets the name `value`, which is why `.value` appears here.
 
-The proof never opens the bodies of `Box::new` or `Pair::new`. It only uses their contracts. The comment at the top of this crate says the same of the whole program: it "proves that the cycle ends, and what it returns, from the others' contracts alone."
+The proof never opens the bodies of `Box::new` or `Pair::new`. It only uses their contracts. The comment at the top of this crate says the whole program works that way: it proves that a cycle of calls through three crates ends, and what it returns, "from the others' contracts alone."
 
-That makes a contract the interface between crates. The programs README lists an edit that must fail for `separate`: "`b`'s old proof, after `a` weakens a contract". Change a promise, and every proof that leaned on it has to be checked again.
+That makes a contract a promise other crates build on. The programs README lists an edit to `separate` that must fail: `b`'s old proof, after `a` weakens a contract. Change a promise, and every proof that leaned on it has to be checked again.
 
 :::caution[What a contract never covers]
-The guide says "a contract never rules out running out of stack", and only a special limit rules out running out of heap. A generic function's contract assumes that the trait methods it calls behave. The reference warns that "the syntax in this section is still changing". And a build with `proved = False` skips every proof, callers' included, with no guarantees.
+The guide says "a contract never rules out running out of stack", and only a special limit rules out running out of heap. A generic function's contract assumes that the trait methods it calls behave. The reference warns that "the syntax in this section is still changing". And a build with `proved = False` skips its proofs and its dependencies' proofs, and then Rattle makes no guarantees at all.
 :::
 
 ## Recap
 
-- A contract is a set of clauses between a function's signature and its body. The text inside is AnTT, and it never runs.
+- A contract is a set of clauses and marks around a function's signature. The text inside a clause is AnTT, and it never runs.
 - With no contract, a function is still proved safe and does no IO of its own, but it may panic, loop forever or return anything.
-- A `requires` is proved by every caller. An `ensures` is proved by the function and then used by its callers.
+- A `requires` is proved by every caller. An `ensures` is proved by the function, as the goal `returns`, and then used by its callers.
+- Named clauses, such as `ensures sum`, show up in callers' proofs as `.ensures.sum`. An unnamed first clause is `.ensures.value`.
 - Callers' proofs see only contracts, never bodies, so a contract is the interface between crates.
 
 Next up: [Rattle Contract Notation](/contract-notation/).
@@ -168,8 +262,8 @@ Next up: [Rattle Contract Notation](/contract-notation/).
 		answerIndex: 2,
 	},
 	{
-		question: "Inside a clause, how is a u8 value seen?",
-		options: ["As a natural number", "As eight separate bits", "As a pointer to a byte"],
+		question: "In the proof of small, where do the facts about low come from?",
+		options: ["From the ensures clauses of the call to halves", "From running halves at build time", "From a check inside the body of below"],
 		answerIndex: 0,
 	},
 ]} />
@@ -177,7 +271,7 @@ Next up: [Rattle Contract Notation](/contract-notation/).
 ## Read more
 
 - [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the "Contracts" section, with the table of clauses and marks
-- [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the "Contracts" and "Each clause" sections, including named clauses
-- [The contract reference](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): how every clause turns into one `spec`, for when you want the full picture
+- [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the "Contracts" and "Each clause" sections, including named clauses and ghost parameters
+- [tests/programs/by_hand/clauses/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/clauses/src/lib.rt): one small function for each form of clause
 - [Derivations](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): how goals are named, and what a goal knows about earlier calls
 - [tests/programs/separate/c/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/src/main.rt): a program proved from other crates' contracts alone

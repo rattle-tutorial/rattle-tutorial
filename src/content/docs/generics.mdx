@@ -5,15 +5,106 @@ description: "How Rattle may compile a generic function once and proves it once 
 
 import Quiz from '../../components/Quiz.astro';
 
-Generics in Rattle look like Rust's, but the compiler is allowed to treat them differently. A generic function may be compiled once and handed its types' sizes and methods while it runs. That one choice explains two things that surprise Rust developers: a type that nests too deeply can stop a running program, and `str`, `[T]` and `dyn Trait` aren't types at all.
+Generics in Rattle look like Rust's, but the compiler is allowed to treat them differently. Rust makes a separate copy of a generic function for every type you use it with. Rattle may make one copy and hand it each type's sizes and methods while it runs, like one form with blanks that get filled in at the counter. That one choice explains two things that surprise Rust developers: a type that nests too deeply can stop a running program, and `str`, `[T]` and `dyn Trait` aren't types at all.
+
+## A trait and a box of shapes
+
+Start with what's familiar. The `shapes` program, one of the repo's first programs, declares a trait and puts different shapes in one vector:
+
+```rust
+trait Shape {
+    fn name(&self) -> &str;
+    fn area(&self) -> f64;
+    fn perimeter(&self) -> f64;
+
+    fn describe(&self) -> String {
+        format!("{:<10} area {:>7.2}  perimeter {:>6.2}", self.name(), self.area(), self.perimeter())
+    }
+}
+```
+
+From [tests/first_programs/shapes/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/shapes/src/main.rt), lines 8 to 16.
+
+```rust
+fn main() {
+    let mut shapes: Vec<Box<dyn Shape>> = vec![
+        Box::new(Circle { radius: 2.5 }),
+        Box::new(Rectangle { width: 3.0, height: 7.5 }),
+        Box::new(Triangle(5.0, 5.0, 6.0)),
+        Box::new(Rectangle { width: 2.0, height: 2.0 }),
+    ];
+
+    shapes.sort_by(|a, b| a.area().partial_cmp(&b.area()).unwrap());
+    for shape in &shapes {
+        println!("{}", shape.describe());
+    }
+```
+
+From the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/shapes/src/main.rt), lines 71 to 82.
+
+The repo's expected output:
+
+Output:
+
+```text
+square     area    4.00  perimeter   8.00
+triangle   area   12.00  perimeter  16.00
+circle     area   19.63  perimeter  15.71
+rectangle  area   22.50  perimeter  21.00
+Total area: 58.135
+The rectangle covers 38.7% of it
+```
+
+Each `Box<dyn Shape>` in that vector is, in Rattle, a struct of two words: one points at the shape, and the other at a table that holds its hidden type's size and methods. The last section of this page comes back to that.
+
+The code reads exactly like Rust, because it's in the Rust dialect. The dialect fills in some bounds for you, and its README's table shows what it adds. A plain `dyn A` there means `dyn A + Drop` in plain Rattle, and `<T: Iterator>` means `T: Drop` and `T::Item: Drop`, since types are linear outside the dialect (see [Rattle Linear Types & Drop](/linear-types/)). It also turns `T: Sized` and `T: ?Sized` into no bound at all, for reasons you'll see at the end of this page.
 
 ## Compiled once, proved once
 
-Making a separate copy of a generic function for every type it's used with is called **monomorphization**. The guide says Rattle doesn't have to. Its compiler may build a generic function just once and "pass in its types' sizes and methods at run time, similar to Swift." It may still specialize a function for some types, as Rust does, "so monomorphization is just an optimization."
+Making a separate copy of a generic function for every type it's used with is called **monomorphization**. The guide says Rattle doesn't have to do it. The compiler may build a generic function just once and "pass in its types' sizes and methods at run time, similar to Swift." It may still specialize a function for some types, as Rust does, "so monomorphization is just an optimization."
 
-The proof doesn't change either way. In the guide's words, "the function is only verified once for every type that satisfies its bounds."
+The proof doesn't change either way. In the guide's words, "the function is only verified once for every type that satisfies its bounds." Here's a small generic function in plain Rattle, from the `steps/twins` test, whose trait is declared as `trait Shape: Clone + Drop`:
 
-The `vec` test program depends on this. Its `Vec` lives in a separate crate that was compiled and proved before the program's own types existed:
+```rust
+#[total]
+fn sides_of<T: Shape>(shape: T) -> u8 {
+    shape.sides()
+}
+```
+
+From [tests/programs/steps/twins/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/steps/twins/src/main.rt), lines 43 to 46.
+
+`sides_of` is proved total once, for every `T` that implements `Shape`. That only works because the proof can't peek at any particular `T`. It relies on what the bound promises instead, and you'll see how in the next section.
+
+One generic can also serve very different types at run time. `matrix_product` has one `impl` for any number type:
+
+```rust
+impl<T> Matrix<T>
+where
+    T: Copy + Default + AddAssign + Mul<Output = T>,
+{
+    fn zeros(rows: usize, cols: usize) -> Self {
+        Matrix { rows, cols, cells: vec![vec![T::default(); cols]; rows] }
+    }
+```
+
+From [tests/first_programs/matrix_product/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/matrix_product/src/main.rt), lines 16 to 22.
+
+Its `main` multiplies a matrix of integers and one of floats with the same code, and the repo's expected output shows both:
+
+Output:
+
+```text
+Tenth power (2x2):
+    89    55
+    55    34
+Symmetric: true
+Weather in two days (2x2):
+  0.75  0.25
+   0.5   0.5
+```
+
+The `vec` test program goes further. Its `Vec` lives in a separate crate that was compiled and proved before the program's own types existed:
 
 ```rust
 //! `Node::clone` and `Vec::clone` call each other, though `Vec` was compiled and proved first.
@@ -29,13 +120,9 @@ struct Node {
 }
 ```
 
-From [tests/programs/vec/app/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/src/main.rt).
+From [tests/programs/vec/app/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/src/main.rt), lines 4 to 14.
 
-- `use vec::Vec;` brings in the test's own `Vec` from that other crate.
-- `Node` holds a `Vec<Node>`. The `vec` crate has never heard of `Node`, but its proof already covers every element type, so `Vec` needs no new proof for `Node`.
-- The comment at the top points out that `Node::clone` and `Vec::clone` call each other, "though `Vec` was compiled and proved first."
-
-The programs README files this test under "generics compiled once", and it exits with 33.
+`Node` holds a `Vec<Node>`. The `vec` crate has never heard of `Node`, but its proof already covers every element type, so `Vec` needs no new proof for it. The programs README files this test under "generics compiled once", and it exits with 33.
 
 ## Bounds carry the contract
 
@@ -52,16 +139,16 @@ fn leaf<F: Fn(u32) -> u32>(x: u32, f: &F) -> u32
 }
 ```
 
-From [tests/programs/forks/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/forks/src/main.rt).
+From [tests/programs/forks/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/forks/src/main.rt), lines 9 to 16.
 
-- `F: Fn(u32) -> u32` is the bound. The contract reference says a clause names the members of a bound `T: Shape` as `T-Shape`, so `F-Fn` stands for this bound's contract.
-- `requires { F-Fn.pre f.now x }`: the caller has to show that `f` may be called with `x`, whatever `f` turns out to be.
-- `ensures { F-Fn.post f.now x result }`: the result is whatever `f` promises for `x`.
+- `F: Fn(u32) -> u32` is the bound. The contract reference says a clause calls the members of a bound `T: Shape` by the name `T-Shape`, so `F-Fn` stands for this bound's contract.
+- `requires { F-Fn.pre f.now x }`: the caller has to show that `f` may be called with `x`, whatever `f` turns out to be. `pre` is short for precondition.
+- `ensures { F-Fn.post f.now x result }`: the result is whatever `f` promises for `x`. `post` is the postcondition.
 - `total_if` and `panics_only_if` say that `leaf` ends if calling `f` ends, and panics only if `f` may.
 
-That's what the guide means by "a generic function's contract assumes that the trait methods it calls behave too." The reference goes further: on a generic function, each mark such as `#[total]` "assumes the same of its bounds' methods. That includes methods that it never calls."
+That's what the guide means by "a generic function's contract assumes that the trait methods it calls behave too." The reference goes further: on a generic function, each mark such as `#[total]` "assumes the same of its bounds' methods. That includes methods that it never calls." So the `#[total]` on `sides_of` above assumes that `T`'s methods are total too.
 
-Bounds matter for dropping too. Type parameters are linear by default, so generic code that drops a `T` needs `T: Drop`. The Rust dialect adds those bounds for you: its README's table shows a dialect `<T: Iterator>` meaning `T: Drop` and `T::Item: Drop` in plain Rattle.
+Bounds matter for dropping as well. Type parameters are linear by default, so generic code that drops a `T` needs `T: Drop`. That's the bound the dialect quietly adds.
 
 ## When types nest too deeply
 
@@ -106,7 +193,7 @@ pub struct OwnerDyn<D> {
 }
 ```
 
-From [tests/programs/owner/pointer/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/owner/pointer/src/lib.rt).
+From [tests/programs/owner/pointer/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/owner/pointer/src/lib.rt), lines 14 to 29.
 
 - `#[dyn_form(OwnerDyn)]` says that `Owner<dyn Trait>` means `OwnerDyn<dyn Trait>`.
 - `OwnerDyn` holds the two words: a pointer to the data and a pointer to the table that holds the hidden type's size and methods.
@@ -122,14 +209,24 @@ fn count_sides(drops: &AtomicU32) -> u8 {
 }
 ```
 
-From [tests/programs/owner/app/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/owner/app/src/main.rt).
+From [tests/programs/owner/app/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/owner/app/src/main.rt), lines 39 to 43.
 
-Each `dyn` lists `Drop`. Outside the dialect, a `dyn` that should be droppable has to say so: the dialect's table shows it quietly turning a plain `dyn A` into `dyn A + Drop`. The test expects exit status 42: the triangle's 3 sides plus the polygon's 39.
+Each `dyn` lists `Drop`, since outside the dialect a `dyn` that should be droppable has to say so. The test expects exit status 42: the triangle's 3 sides plus the polygon's 39.
+
+## What changes for a Rust programmer
+
+| In Rust you'd... | In plain Rattle you... |
+|---|---|
+| Write `Box<dyn Shape>` | Write `Box<dyn Shape + Drop>` if it should be droppable |
+| Write `T: ?Sized` so a generic accepts `str` or `[T]` | Pass `&str` or `&[T]`, which are plain structs. A generic item takes `str` or `[T]` only through a form. |
+| Expect a type that's too deep to fail at compile time | Know it may compile and then abort at run time |
+| Test a generic function with a few types | Get one proof that covers every type that meets the bounds |
 
 ## Recap
 
 - A generic function may be compiled once and given its types' sizes and methods at run time. Specializing is only an optimization.
 - It's proved once for every type that meets its bounds, so its contract speaks through the bounds' contracts, like `F-Fn.pre`.
+- The Rust dialect adds `Drop` bounds for you. Plain Rattle wants them written.
 - Types that are too large or nest past the depth limit (128 by default) abort at run time, even in a verified program.
 - `str`, `[T]` and `dyn Trait` aren't types. `&[T]` and `Box<dyn Trait>` are two-word structs, and a crate can give its own pointer a form for `dyn`.
 
@@ -162,5 +259,5 @@ Next up: [Rattle Threads & Locks](/threads/).
 - [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): "Monomorphization is optional" and "Every type has a size"
 - [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): "Generic code is compiled once", with the depth and table limits
 - [The core README](https://github.com/anthropics/rattle/blob/main/rattle/library/core/README.md): "Arguments with no size", the full list of forms
-- [Tables for generic code](https://github.com/anthropics/rattle/blob/main/rattle/compiler/backend/abi/tables/README.md): how the run-time tables work and when they run out
+- [The Rust dialect](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md): the table of bounds that the dialect adds for you
 - [The contract reference](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): how clauses name a bound's members

@@ -1,11 +1,13 @@
 ---
 title: Rattle Hello World
-description: "A line-by-line look at the hello program from the Rattle repository: its Rust-dialect source, its BUILD.bazel file and the file holding its expected output."
+description: "A line-by-line look at Rattle's hello program and a first program that prints with println: their Rust-dialect source, build files, expected output and proofs."
 ---
 
 import Quiz from '../../components/Quiz.astro';
 
-The Rattle repository has a small program that prints one line, in `tests/programs/hello`. It's written in the Rust dialect, so if you know Rust, you can already read it. This page walks through its three files: the source, the build file and the expected output. Along the way you'll see what Rattle proves about a program like this, and what it doesn't.
+Every language starts you off with a program that prints one line. Rattle's is in `tests/programs/hello`, and it's written in the Rust dialect, so if you know Rust you can already read it. It's tiny, but it shows the three files you'll see around every program in the repository: the source, the build file and the file that holds the expected output.
+
+This page walks through those three files, then looks at a slightly bigger program that prints with `println!`. Along the way you'll see what Rattle proves about programs like these, and what it doesn't.
 
 ## The source
 
@@ -30,11 +32,11 @@ From [tests/programs/hello/src/main.rt](https://github.com/anthropics/rattle/blo
 
 Here's what each part does.
 
-**`//! Its variants use ...`** is a doc comment about this test folder. Most programs in `tests/programs` have variants: edited copies that must not prove. A script, `variants.sh`, makes each edit and checks the result. For `hello`, some edits still prove, such as copying a file. Others call into library code that has no proofs, and the script expects those to fail. The standard library's README explains the rule: "A program that can reach one gets no verdict." The program as written makes no such call.
+**`//! Its variants use ...`** is a doc comment about this test folder. Most programs in `tests/programs` have **variants**: edited copies that a script, `variants.sh`, builds to check that they prove, or fail for the right reason. For `hello`, some edits call into library code that has no proofs. The standard library's README states the rule for those: "A program that can reach one gets no verdict." The program as written makes no such call. There's more on the variants at the end of this page.
 
 **`#![dialect(Rust)]`** puts the whole file in the Rust dialect. In the dialect, overflow and bad indices panic, floats can be NaN, and every type you declare can be dropped. The file ends in `.rt`, so without this line it would be plain Rattle.
 
-The line has a second effect that matters here. In plain Rattle, a function with no contract does no IO of its own. A `main` that prints would need `#[unconfined]`. But when a crate's root file is in the dialect and its `main` has no clause, the reference says every function there with no clause about IO "is unconfined". So this `main` may print without any extra mark.
+The line has a second effect that matters here. In plain Rattle, a function with no contract does no IO of its own, and a `main` that prints needs `#[unconfined]`, the mark for "may do any IO". But when a crate's root file is in the dialect and its `main` has no clause, the reference says every function there with no clause about IO is unconfined. So this `main` may print without any extra mark.
 
 **`use std::io::{self, Write};`** brings in the `io` module and the `Write` trait, as in Rust. The trait provides the `write_all` method that `main` calls.
 
@@ -42,7 +44,7 @@ The line has a second effect that matters here. In plain Rattle, a function with
 
 **`fn main() -> io::Result<ExitCode>`** is the signature you'd write in Rust. The standard library's README says `main` may return `()`, `!`, a `u8`, an `ExitCode` or a `Result`. Returning a `Result` "may print", in case it's an error, so such a `main` has to be unconfined. This one is, thanks to the dialect.
 
-**`let text = "hello\n";`** is the text to print, with a newline at the end. It's a `&str`, which looks the same as in Rust. One thing differs underneath: in Rattle, `str` isn't a type on its own, because every type has a size.
+**`let text = "hello\n";`** is the text to print, with a newline at the end. It's a `&str`, which looks the same as in Rust. Underneath, `str` isn't a type of its own in Rattle, because every type has a size.
 
 **`io::stdout().write_all(text.as_bytes())?;`** writes the bytes to standard output. If the write fails, the `?` returns the error from `main` early, as it does in Rust.
 
@@ -56,7 +58,49 @@ The standard library's README says "`stdout` has no contract about IO." So this 
 
 The `hello` folder has no `specs/` and no `proofs/`. It doesn't need them. In the dialect, a program like this one is proved safe with no contract and no handwritten proof.
 
-Be clear about how much that covers. The reference says such a proof "says only that the program is safe. It may still panic, run forever or print anything." Safe here means no undefined behavior "for any input and any thread schedule", in the threat model's words. It doesn't mean the program prints `hello`.
+Be clear about how much that covers. The reference says such a proof "says only that the program is safe. It may still panic, run forever or print anything." Safe means no undefined behavior "for any input and any thread schedule", in the threat model's words. Undefined behavior is what happens when code breaks the language's rules, such as reading memory that was already given back. It doesn't mean the program prints `hello`. What it should print is written down in a separate file, as you'll see below, and not in any proof.
+
+## Printing with `println!`
+
+Most programs print with `println!`, and that works in the dialect too. Here's the `main` of a small calculator from the first programs. It reads expressions in reverse Polish notation, where the operator comes after its two numbers, so `3 4 +` means 3 + 4:
+
+```rust
+fn main() {
+    let inputs = ["3 4 +", "12 2 5 * - 7 *", "-9 2 /", "1 0 /", "8 +", "2 two *", "1 2 3 +", ""];
+    for input in inputs {
+        match tokenize(input).and_then(|tokens| evaluate(&tokens)) {
+            Ok(value) => println!("{input:?} = {value}"),
+            Err(message) => println!("{input:?} failed: {message}"),
+        }
+    }
+}
+```
+
+From [tests/first_programs/rpn/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/rpn/src/main.rt), lines 58 to 66. The file starts with `#![dialect(Rust)]`.
+
+- `let inputs = [...]` is a fixed list of eight expressions, some of them broken on purpose.
+- `for input in inputs` takes them one at a time.
+- `tokenize(input)` splits an expression into numbers and operators. `.and_then(|tokens| evaluate(&tokens))` runs the calculation only if that worked. Both functions are defined above `main` in the same file, and each returns a `Result` with an error message.
+- The `match` prints either the value or the reason it failed. `{input:?}` prints the input with quotes around it.
+
+The repo's expected output for this program is:
+
+Output:
+
+```text
+"3 4 +" = 7
+"12 2 5 * - 7 *" = 14
+"-9 2 /" = -4
+"1 0 /" failed: division by zero
+"8 +" failed: not enough operands for Plus
+"2 two *" failed: bad token 'two': invalid digit found in string
+"1 2 3 +" failed: leftover values: [1, 5]
+"" failed: empty expression
+```
+
+From [tests/first_programs/rpn/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/rpn/expected.txt).
+
+Look at the fourth line. Dividing by zero would panic in the dialect, so `evaluate` checks for a zero divisor first and returns an error instead. The program's verdict, like `hello`'s, says only that it's safe. The lines it should print are recorded in `expected.txt`, not in its proof.
 
 ## The build file
 
@@ -78,15 +122,27 @@ From [tests/programs/hello/BUILD.bazel](https://github.com/anthropics/rattle/blo
 
 **`name = "hello"`** names the target. The reference says the rule's name is also the crate's name.
 
-**`output = "output"`** points at the file named `output` in the same folder. The first example programs use the same attribute, pointed at a file named `expected.txt`.
+**`output = "output"`** points at the file named `output` in the same folder, the text the program should print.
 
 **`deps = ["//library/std"]`** makes the standard library available, which is where `io` and `ExitCode` come from.
 
-The `cat` program from the get-started page uses the same `program_test` rule. It sets both `input` and `output` to its own source file, which suits a program that copies what it reads.
+The calculator's build file is the same shape, with its expected output in a file named `expected.txt`:
+
+```python
+program_test(
+    name = "rpn",
+    output = "expected.txt",
+    deps = ["//library/std"],
+)
+```
+
+From [tests/first_programs/rpn/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/rpn/BUILD.bazel), lines 6 to 10.
+
+The `cat` program from the get-started page uses `program_test` too. It sets both `input` and `output` to its own source file, which suits a program that copies what it reads.
 
 ## The output file
 
-The repo's expected output for this program is one line:
+The repo's expected output for `hello` is one line:
 
 Output:
 
@@ -98,6 +154,28 @@ From [tests/programs/hello/output](https://github.com/anthropics/rattle/blob/mai
 
 The `\n` at the end of `text` is what ends that line.
 
+## How the repo tests hello
+
+Remember the doc comment about variants? Here are two of them, from the script that checks them:
+
+```sh
+    edit $source 'let text' 'io::stderr(); let text'
+    proves hello 'using more of a proved module'
+```
+
+From [tests/programs/variants.sh](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/variants.sh), lines 1097 and 1098.
+
+`edit` replaces the text `let text` in the source with new text, which here adds a call to `io::stderr()` just before it. `proves` then builds the edited program and expects every proof to check. The quoted words are only a title for the report. After each check, the script puts the original source back.
+
+```sh
+    edit $source 'let text' 'let boxed: Box<dyn std::any::Any> = Box::new(1u8); std::mem::forget(boxed.downcast::<u8>()); let text'
+    fails hello 'calling an unproved function' '`alloc::object::unproved::' "$reason"
+```
+
+From [tests/programs/variants.sh](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/variants.sh), lines 1121 and 1122.
+
+This edit reaches a library function that has no proofs. `fails` expects the build to fail, and checks that the first error mentions each piece of text after the title. One of those, `$reason`, is set at the top of the same block to "which its crate's theorem leaves out". This is the rule from the doc comment in action: reach unproved code, and there's no verdict.
+
 :::tip[Going from here to your own program]
 A minimal crate lives in `tests/outside`, and its `main` is empty. The next page shows its files and how to lay out a crate of your own. If you write `main` in plain Rattle instead of the dialect, remember the guide's rule: "A `main` that uses `println!` has to be unconfined."
 :::
@@ -105,9 +183,9 @@ A minimal crate lives in `tests/outside`, and its `main` is empty. The next page
 ## Recap
 
 - `tests/programs/hello` prints `hello` and a newline, written in the Rust dialect.
-- `#![dialect(Rust)]` gives Rust's run-time checks, and makes a `main` with no clause unconfined, so it may print.
-- With no contract, the proof says only that the program is safe, not what it prints.
-- The `BUILD.bazel` uses the repo's own `program_test` rule, and `output = "output"` names the file holding the expected output.
+- `#![dialect(Rust)]` gives Rust's run-time checks, and makes a `main` with no clause unconfined, so it may print with `write_all` or `println!`.
+- With no contract, the proof says only that the program is safe. What it should print is recorded in its output file.
+- `program_test` with `output = ...` names the file holding the expected output, and `variants.sh` checks edited copies that should prove or fail.
 
 Next up: [Rattle Project Layout](/project-layout/).
 
@@ -126,8 +204,8 @@ Next up: [Rattle Project Layout](/project-layout/).
 			answerIndex: 2,
 		},
 		{
-			question: "In the BUILD.bazel file, what does the output attribute point at?",
-			options: ["The file holding the expected output", "The folder where the executable goes", "A log of the proofs"],
+			question: "In variants.sh, what does fails expect after an edit?",
+			options: ["The build fails, and the first error has the given text", "The program prints nothing", "The proofs check but the test is skipped"],
 			answerIndex: 0,
 		},
 	]}
@@ -138,5 +216,5 @@ Next up: [Rattle Project Layout](/project-layout/).
 - [tests/programs/hello/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/hello/src/main.rt): the full source, with its copyright header
 - [The programs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/README.md): what each test program shows, and what a program's claim covers
 - [tests/programs/variants.sh](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/variants.sh): the script that edits `hello` and other programs; look for `check_hello`
+- [tests/first_programs/rpn/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/rpn/src/main.rt): the whole calculator, with `tokenize` and `evaluate`
 - [The std library](https://github.com/anthropics/rattle/blob/main/rattle/library/std/README.md): what `main` may return, and how standard output behaves
-- [The Rust dialect](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md): everything `#![dialect(Rust)]` changes

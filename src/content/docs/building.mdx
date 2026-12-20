@@ -1,11 +1,13 @@
 ---
 title: Rattle Build Commands
-description: "The ways to build Rattle code: bazel build, run and test, incremental checking with .dev, and rattle build --unproved, with what each one guarantees."
+description: "The ways to build Rattle code: bazel build, run and test, incremental checks with .dev, and rattle build --unproved, and what each one guarantees."
 ---
 
 import Quiz from '../../components/Quiz.astro';
 
-There are several ways to build Rattle code, and they don't all promise the same thing. A full Bazel build proves the whole crate, and for a program it gives you a verified executable. The faster options check less, or nothing. This page covers each command and says exactly what you can rely on afterwards, so you never mistake a quick build for a verified one.
+There are several ways to build Rattle code, and they don't all promise the same thing. Think of the difference between a building inspection and a quick walk-through. A full Bazel build is the inspection: it proves the whole crate, and for a program it hands you a verified executable. The faster options are walk-throughs. They're great while you work, but nobody signs anything at the end.
+
+This page covers each command, shows a real example of each, and says exactly what you can rely on afterwards, so you never mistake a quick build for a verified one.
 
 ## A full build: bazel build, run and test
 
@@ -21,14 +23,16 @@ chmod +x program && ./program  # prints -21
 
 From [examples/exprc/README.md](https://github.com/anthropics/rattle/blob/main/rattle/examples/exprc/README.md), lines 6 to 8.
 
-Line one builds and proves the `cli` target. Line two runs the built compiler from `bazel-bin/`, the folder where Bazel puts its outputs. It reads an expression from its input and writes an executable to a file named `program`. Line three marks that file as executable and runs it. The README's comment says it prints `-21`.
+- Line one builds and proves the `cli` target.
+- Line two runs the built compiler from `bazel-bin/`, the folder where Bazel puts its outputs. The compiler reads the expression `1 2 add 7 mul neg` from its input, which means "add 1 and 2, multiply by 7, then negate". It writes an executable to a file named `program`.
+- Line three marks that file as executable and runs it. The README's comment says it prints `-21`, which is (1 + 2) × 7, negated.
 
 Two other Bazel commands build the same way, then do one more thing:
 
-- **`bazel run`** builds a target, then runs it. You met it on the get-started page: `echo hello | bazel run //tests/programs/cat`.
-- **`bazel test`** builds and runs a test target, such as a `rattle_test` rule. `bazel test //tests/runner/stack:stack_test` was the second command there.
+- **`bazel run`** builds a target, then runs it, but only if the build passed. You met it on the get-started page: `echo hello | bazel run //tests/programs/cat`.
+- **`bazel test`** builds and runs a test target, such as a `rattle_test` rule. `bazel test //tests/runner/stack:stack_test` was the second command there, and its tests are proved on the way.
 
-A rule with `o3 = True` makes an optimized release build. Without it you get a dev build.
+A rule with `o3 = True` makes an optimized release build. Without it you get a dev build. Both keep the program's theorem: the threat model details say a proved program has its theorem "in a dev build and at O3".
 
 ### What a passing build tells you
 
@@ -42,23 +46,64 @@ Both of those files belong to the last build that succeeded. The reference warns
 
 ## Checking while you work: .dev
 
-A full build proves the whole crate again after every edit. On a large crate that gets slow while you're in the middle of writing proofs. For that stage, each crate also has a target named after it with `.dev` on the end.
+A full build proves the whole crate again after every edit. On a large crate that gets slow while you're in the middle of writing proofs. For that stage, each crate also has a target named after it with `.dev` on the end:
 
 - `bazel run //PACKAGE:NAME.dev` rechecks only what changed.
 - Adding `-- --only PREFIX` narrows the check to the functions that `PREFIX` names, and those that they use.
 - `NAME.tests.dev` does the same for the crate's tests.
 
-The reference says `.dev` "stands for the primer's `antt check --allow-holes`". In AnTT, a **hole** is a `?` you write in place of a part of a proof you haven't finished. The primer calls `--allow-holes` "your working command". A definition with holes is accepted by its signature for now, so the code that uses it still gets checked, and the check prints what each hole needs.
+The reference says `.dev` "stands for the primer's `antt check --allow-holes`". In AnTT, a **hole** is a `?` you write in place of a part of a proof you haven't finished. The AnTT primer calls `--allow-holes` "your working command". A definition with holes is accepted by its signature for now, so the code that uses it still gets checked, and the check tells you what each hole needs.
 
-What `.dev` doesn't give you is a verdict. The guide is direct about it: "You still need a normal build to verify the whole program." So think of `.dev` as a draft check, and of `bazel build` as the one that counts.
+What `.dev` doesn't give you is a verdict. The guide is direct about it: "You still need a normal build to verify the whole program." The threat model details give one more reason. A verdict counts only if each of its steps started with an empty cache folder of its own. Bazel's normal steps do that, and `.dev` doesn't. So treat `.dev` as a draft check, and `bazel build` as the one that counts.
 
 ## Skipping proofs
 
-Sometimes you just want to run the code. There are two ways to skip proofs, and both give up every guarantee.
+Sometimes you just want to run the code. The README's example of that builds the bank program from the first programs. Here's the method at its heart:
+
+```rust
+    fn transfer(&mut self, from: u32, to: u32, cents: u64) -> Result<(), BankError> {
+        // Make sure the destination exists before taking any money out.
+        self.account_mut(to)?;
+        let source = self.account_mut(from)?;
+        if source.cents < cents {
+            return Err(BankError::InsufficientFunds { needed: cents, available: source.cents });
+        }
+        source.cents -= cents;
+        self.account_mut(to)?.cents += cents;
+        Ok(())
+    }
+```
+
+From [tests/first_programs/bank/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/bank/src/main.rt), lines 56 to 66.
+
+- `self.account_mut(to)?` looks up the destination first. If it doesn't exist, `?` returns the error before any money moves.
+- `let source = self.account_mut(from)?` finds the account to take money from.
+- The `if` refuses a transfer bigger than the balance, and says how much was needed and how much was there.
+- `source.cents -= cents` takes the money out. The file is in the Rust dialect, where going below zero would panic, but the `if` above already ruled that out.
+- `self.account_mut(to)?.cents += cents` puts it in the other account.
+
+There are two ways to build code like this without proofs, and both give up every guarantee.
 
 **`proved = False` in a rule** skips that crate's proofs and its dependencies' proofs. A verified crate can't depend on it.
 
-**`rattle build --unproved`** is the compiler's own command line, without Bazel. The README calls it "the fastest way to iterate". Here's its example, which builds and runs the `bank` program from the first programs folder:
+**`rattle build --unproved`** is the compiler's own command line, without Bazel. The README calls it "the fastest way to iterate". In its smallest form, from the backend's README, it looks like this:
+
+```sh
+rattle build --unproved --crate-name app --output app core=core.rti lib=lib/lib.rt,core app=main.rt,core,lib
+```
+
+From [compiler/backend/README.md](https://github.com/anthropics/rattle/blob/main/rattle/compiler/backend/README.md), line 49.
+
+Read it one piece at a time:
+
+- `--crate-name app --output app` names the crate being built and the executable to write.
+- `core=core.rti` names a crate that's already built. The backend's README explains the form: "A crate that is already built is named by its `.rti`."
+- `lib=lib/lib.rt,core` is a crate to compile from source: its name, its root file, and the crates it uses.
+- `app=main.rt,core,lib` is the program itself, which uses both.
+
+The backend's README calls this "the fastest clean build", and adds that "It checks no proof, so no theorem covers it."
+
+The README's example for bank is longer, because it needs the whole standard library:
 
 ```sh
 bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
@@ -76,7 +121,7 @@ It looks long, but each line does one job:
 1. Bazel builds seven library crates. The braces are shell shorthand: `//library/{core,os}` expands to `//library/core` and `//library/os`.
 2. `build/rattle`, the compiler from the bootstrap, starts an unproved build of a crate named `bank`, with its executable going to `build/bank`.
 3. `--library-crates` lists the same seven library crates.
-4. The loop prints one argument per library crate, such as `core=bazel-bin/library/core/core.rti`. The backend's README explains the form: "A crate that is already built is named by its `.rti`."
+4. The loop prints one argument per library crate, such as `core=bazel-bin/library/core/core.rti`, the same form as `core=core.rti` above.
 5. The last argument is the crate to compile: `bank`, its root file, and the crates it uses, `core` and `std`.
 6. Finally, `build/bank` runs the program.
 
@@ -92,7 +137,7 @@ Either way, it patches the executable it already made. The program behaves like 
 The reference lists two catches. A patched build needs a definition of each `extern "Rattle"` function, such as the allocator's, even if only unreached code calls it; leaving out unused crates can avoid that. And a session doesn't recheck an impl for `str` or `[T]` when only its trait changes, so restart it then.
 
 :::note[Why unproved safe code isn't safe]
-It's tempting to think safe code stays safe without proofs. It doesn't, here. The programs README says "The type checker has known holes. So with `proved = False`, safe code can crash." The same README adds that the known cases get no verdict, so a proved build doesn't let them through. That's why the README says of `rattle build --unproved` that "even safe code can corrupt memory."
+It's tempting to think safe code stays safe without proofs. It doesn't, here. The programs README says "The type checker has known holes. So with `proved = False`, safe code can crash." It adds that the known cases get no verdict, so a proved build doesn't let them through. That's why the README warns that, with `rattle build --unproved`, "even safe code can corrupt memory."
 :::
 
 ## What each one guarantees
@@ -104,7 +149,7 @@ It's tempting to think safe code stays safe without proofs. It doesn't, here. Th
 | A rule with `proved = False` | No | No | Nothing, even for safe code |
 | `rattle build --unproved`, with or without `--incremental` or `--watch` | No | No | Nothing, and even safe code can corrupt memory |
 
-The threat model spells out what that first row means. Every run of a verified executable has no undefined behavior, for any input and any thread schedule. It meets `main`'s contract, including never panicking if the contract says so. If `main` is total, it also terminates, provided no thread is starved and Linux answers the runtime's calls. It can still abort by running out of stack, heap or threads.
+The threat model spells out what that first row means. Every run of a verified executable has no undefined behavior, for any input and any thread schedule. It meets `main`'s contract, including never panicking if the contract says so. If `main` is total, it also ends, provided no thread is starved and Linux answers the runtime's calls. It can still abort by running out of stack, heap or threads.
 
 ## Recap
 
@@ -126,8 +171,8 @@ Next up: [Rattle Rust Dialect](/rust-dialect/).
 			answerIndex: 1,
 		},
 		{
-			question: "What does rattle build --unproved --incremental do when you press Enter?",
-			options: ["Builds again, redoing only what your edits reach", "Proves the functions you changed", "Stops and prints the open goals"],
+			question: "In rattle build --unproved, what does core=core.rti mean?",
+			options: ["A crate named core that is already built", "A file to write the output to", "A proof to skip"],
 			answerIndex: 0,
 		},
 		{
@@ -141,7 +186,7 @@ Next up: [Rattle Rust Dialect](/rust-dialect/).
 ## Read more
 
 - [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the section "A crate" covers `.dev`, verdicts, `proved = False` and `rattle build --unproved`
-- [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md): "Building without proofs" has the long command shown here
+- [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md): "Building without proofs" has the bank command shown here
 - [The backend](https://github.com/anthropics/rattle/blob/main/rattle/compiler/backend/README.md): how unproved builds compile crate by crate, and what `.rti` files are
 - [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): what a verified build guarantees, and what it doesn't
 - [Running tests](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/README.md): how `bazel test` runs and proves `#[test]` functions

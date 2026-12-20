@@ -1,46 +1,129 @@
 ---
 title: Rattle Contract Notation
-description: "Read the AnTT inside Rattle contracts: ≡, ×, ⊎ and →, ℕ and ℤ, calls without parentheses, λ, elim, and the prelude of names each clause gets."
+description: "Learn to read the AnTT inside Rattle contracts: ≡, ×, ⊎ and →, ℕ and ℤ, lists, calls without parentheses, λ, elim and the names each clause gets."
 ---
 
 import Quiz from '../../components/Quiz.astro';
 
-The text inside a contract's braces is AnTT, and it looks strange at first. You don't need the whole proof language to read it, though. A handful of symbols and three forms cover most of what the repository's programs write, and this page walks through them with real clauses and specs.
+The text inside a contract's braces is AnTT, and the first time you see `≡`, `×` and `λ` together it looks like a wall of math. It's less scary than it looks. A clause works like a line in a math textbook: it states a fact about some values, and nothing ever runs it. Once you know about a dozen symbols and three forms, you can read most of the clauses in the repository. This page teaches them one at a time, each with a real clause.
 
 ## Values, not memory
 
-A clause talks about values the way a math textbook does. The guide says clauses "work with mathematical values, so a `u8` is a natural number and a `Vec` is a list." Natural numbers are written `ℕ`: 0, 1, 2 and up, with no upper limit.
+A clause talks about values the way a math book does. The guide says clauses work with mathematical values, "so a `u8` is a natural number and a `Vec` is a list." Natural numbers are written `ℕ`: 0, 1, 2 and up, with no upper limit. So inside a clause, `x + 1` on a `u8` can't overflow. It's just a bigger number. Overflow is a question about the code, and the code's operators get their own goals for it, as [Rattle Operators](/operators/) shows.
 
-Signed integers are different. They have the type `ℤ`, and they come with their own operators, each marked with `ℤ`. The reference gives `x <ℤ pos 100` and `x +ℤ pos 1` as examples, where `pos 100` is the integer 100. For a negative number, its advice is: "Write -5 as `pos 0 -ℤ pos 5`."
+Signed integers are different. Their type is `ℤ`, and they come with their own operators, each marked with `ℤ`. The reference gives `x <ℤ pos 100` and `x +ℤ pos 1` as examples, where `pos 100` is the integer 100. For a negative number, the reference's advice is to write -5 as `pos 0 -ℤ pos 5`.
 
-## The symbols you'll see most
+## Equals: ≡
+
+You've already met the most common symbol, in the contract of `max` from [Rattle Contracts](/contracts/):
+
+```rust
+    ensures { result ≡ specs.larger x y }
+```
+
+`≡` means "is equal to". It states that two values are the same. It doesn't compute a `bool` the way `==` does in code. That line is from [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), and it reads "the value returned equals the larger of `x` and `y`".
+
+## And: ×
+
+`×` joins two facts that both have to hold. Here's a function from the `text` program, [tests/programs/text/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/text/src/main.rt):
+
+```rust
+fn push_and_pop(text: &mut String, c: char) -> Option<char>
+    ensures { (result ≡ Some c) × (text.new ≡ text.old) }
+{
+    text.push(c);
+    text.pop()
+}
+```
+
+The clause makes two promises at once: you get `Some c` back, and the string ends up the same as it started. `text.old` is the string when the call begins and `text.new` is the string the caller gets back. Those two suffixes are the subject of [Rattle References in Contracts](/references-in-contracts/). Notice too that `Some c` has no parentheses around `c`. That's how AnTT calls a function, as a section further down shows.
+
+## Or: ⊎
+
+`⊎` means "or": at least one side holds. This definition comes from the `counter` program's specs, [tests/programs/counter/specs/Counters.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/specs/Counters.antt):
+
+```text
+abbrev pub IsShareOf : Names → Contribution → Type 0
+IsShareOf names it = (it.name ≡ names.0) ⊎ (it.name ≡ names.1)
+```
+
+`Names` is defined in the same file as `ℕ × ℕ`, a pair of numbers. `names.0` and `names.1` are its two parts, just as `.0` and `.1` work on a tuple in Rust. `it.name` reads a field. So `IsShareOf names it` says: the name on `it` is one of the two names. Its result type, `Type 0`, marks it as a statement rather than a value, which [Rattle Specs](/specs/) explains.
+
+## Implies: →
+
+`A → B` means "if `A` holds, then `B` holds". From [tests/programs/quadratic/roots/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/roots/src/lib.rt):
+
+```rust
+/// A NaN's sign and payload aren't determined, but its exponent is.
+#[total]
+pub fn exponent(value: MaybeNan<f64>) -> u64
+    ensures { specs.IsNan value → result ≡ 2047 }
+{
+    (value.to_bits() >> 52) & 2047
+}
+```
+
+Read the clause as "if `value` is a NaN, the result is 2047". That's all it promises. When `value` isn't a NaN, the clause says nothing about the result. That's how you write a promise that only applies in some cases.
+
+## Always and never: ⊤ and ⊥
+
+`⊤` is a statement that's always true, and `⊥` is one that's never true. They look odd at first, but they're handy. From the `clauses` crate, [tests/programs/by_hand/clauses/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/by_hand/clauses/src/lib.rt):
+
+```rust
+pub fn wait(forever: bool)
+    total_if { forever ≡ false }
+    panics_only_if { ⊥ }
+{
+    while forever {}
+}
+```
+
+`panics_only_if { K }` says "if it panics, then `K` holds". With `K` as `⊥`, which never holds, the function never panics. `total_if` says when it's sure to finish: here, when `forever` is `false`. Both clauses are covered in [Rattle Total & Never Panics](/total-and-panics/). On the other side, a clause that's just `⊤` asks for nothing, and the derivation README says such a clause leaves no goal. You'll see `always io { ⊤ }` in tests that do IO.
+
+## Lists: [ ], ++ and ∷
+
+Since a `Vec` is a list in a clause, lists have their own notation. The guide's contract for `push` uses two pieces of it. From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
+
+```rust
+pub fn push(&mut self, value: T)
+    ensures { self.new ≡ self.old ++ [ value ] }
+```
+
+`[ value ]` is a list with one item, and `++` appends two lists. So the new vector is the old one with `value` on the end. A third piece, `∷`, puts one item in front of a list: `byte ∷ rest` is a list whose first item is `byte`. You'll see it in a pattern below.
+
+## The symbols in one table
 
 | Symbol | Read it as | Seen in |
 |---|---|---|
-| `≡` | equals | `result ≡ specs.larger x y` |
-| `×` | and | `(result ≡ next.old) × (next.new ≡ next.old + 1)` |
+| `≡` | is equal to | `result ≡ specs.larger x y` |
+| `×` | and | `(result ≡ Some c) × (text.new ≡ text.old)` |
 | `⊎` | or | `(it.name ≡ names.0) ⊎ (it.name ≡ names.1)` |
-| `→` | implies | `specs.IsNan value → result ≡ 2047` |
+| `→` | implies, "if ... then" | `specs.IsNan value → result ≡ 2047` |
 | `⊤` | always true | `always io { ⊤ }` |
 | `⊥` | never true | `panics_only_if { ⊥ }` |
 | `++` | append two lists | `self.old ++ [ value ]` |
 | `[ a, b ]` | a list | `[ 77, 79, 68, 69 ]` |
 | `∷` | put an item in front of a list | `byte ∷ _` |
-| `.0`, `.1` | the parts of a pair | `pair.0` |
+| `.0`, `.1` | the parts of a pair | `names.0` |
 
-The first four come straight from the guide, which writes `≡` for equality, `×` for "and", `⊎` for "or" and `→` for "implies". Each example is copied from the repository. For `⊤` and `⊥`, look at how they're used: the derivation README says a clause that is `⊤` "leaves no goal", and the reference says that with `panics_only_if { ⊥ }` a function never panics.
+The guide itself gives the first four: `≡` for equality, `×` for "and", `⊎` for "or" and `→` for "implies".
+
+## Spaces and grouping
+
+Two rules from the AnTT primer save a lot of confusion.
+
+- **Put spaces around every operator.** AnTT reads a run of characters with no spaces or brackets in it as one name, so the primer warns that "`n+n` is one name". The same goes for lists: `[a]` is a name, and `[ a ]` is a list.
+- **Know what binds loosest.** `≡` binds looser than arithmetic and list operators, `×` looser than `≡`, `⊎` looser than `×`, and `→` loosest of all. So `A ≡ B × C` reads as `(A ≡ B) × C`. The repository's code often adds the parentheses anyway, which is a good habit.
+
+One more: a field or a part binds tighter than a call. The primer's example is that `h t.0` means `h (t.0)`.
 
 :::note[Why "and" is written ×]
-In AnTT, `×` is also the pair type, and `→` is also the function type. Look at `larger : ℕ → ℕ → ℕ` in a spec: that `→` is a function arrow. In a proof assistant a statement is a type, and a proof is a value of it. The guide says it of a function's goals: "A proof is a value of this type". So a proof of "`P` and `Q`" is a pair of proofs, and a proof of "`P` implies `Q`" is a function from one to the other. You don't need this to read contracts. It only explains why the same symbols show up in both places.
+In AnTT, `×` is also the pair type, as in `Names = ℕ × ℕ`, and `→` is also the function type, as in `larger : ℕ → ℕ → ℕ`. There's a reason for that. In a proof assistant a statement is a type, and a proof is a value of that type: the guide says of a function's goals that "a proof is a value of this type". So a proof of "`P` and `Q`" is a pair of proofs, and a proof of "`P` implies `Q`" is a function that turns one into the other. You don't need this to read contracts. It just explains why the same symbols show up in both places.
 :::
-
-Two rules from the AnTT primer save some confusion. Put spaces around every operator, because "`n+n` is one name". And `≡` binds looser than arithmetic and list operators, `×` looser than `≡`, and `→` loosest of all, so `A ≡ B × C` reads as `(A ≡ B) × C`. The repository's code often adds the parentheses anyway.
 
 ## Calling a function without parentheses
 
-The guide puts it simply: "AnTT applies functions without parentheses, so `specs.larger x y` is like `specs::larger(x, y)`." Parentheses still exist, but only to group. Here's a clause that needs them.
-
-From [tests/programs/inputs/variable/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/inputs/variable/src/main.rt):
+The guide puts it simply: AnTT applies functions without parentheses, so `specs.larger x y` is like `specs::larger(x, y)`. Parentheses still exist, but only to group. Here's a clause that needs them, from [tests/programs/inputs/variable/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/inputs/variable/src/main.rt):
 
 ```rust
 #[never_panics]
@@ -58,7 +141,13 @@ fn main() -> u8
 }
 ```
 
-Read the `ensures` from the inside out. `this-call.inputs.environment` is the program's environment, and the contract reference notes that "only `main`'s clauses have `this-call.inputs`." `specs.mode` is applied to it, and `specs.first_byte` to the answer. The parentheses make `specs.mode this-call.inputs.environment` one argument. Without them, `first_byte` would get two. Here are the specs, from [tests/programs/inputs/variable/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/inputs/variable/specs/Lib.antt):
+The program exits with the first byte of the environment variable `MODE`. Read the `ensures` from the inside out.
+
+- `this-call.inputs.environment` is the program's environment. Only `main`'s clauses can name `this-call.inputs`.
+- `specs.mode` is applied to it.
+- `specs.first_byte` is applied to that answer.
+
+The parentheses make `specs.mode this-call.inputs.environment` a single argument. Without them, `first_byte` would get two arguments, `specs.mode` and the environment. Here are the two specs, from [tests/programs/inputs/variable/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/inputs/variable/specs/Lib.antt):
 
 ```text
 -- The variable `MODE`.
@@ -70,16 +159,23 @@ first_byte (Some (byte ∷ _)) = byte
 first_byte _ = 0
 ```
 
-- `mode` takes the environment, a list of lists of numbers, and maybe returns one list. The comment says which: the variable `MODE`, whose name is the list `[ 77, 79, 68, 69 ]`. `first_value` comes from `std`'s specs.
-- `first_byte` is written with two clauses, like a `match`. `Some (byte ∷ _)` matches a value with at least one byte and names that byte. `_` matches anything, so every other case gives 0.
+- `mode` takes the environment, a list of byte strings, and maybe returns one byte string. `[ 77, 79, 68, 69 ]` is the name it looks for, as bytes: they spell `MODE`. `first_value` comes from `std`'s specs.
+- `first_byte` is written in two lines, like the arms of a `match`. `Some (byte ∷ _)` matches a value with at least one byte and calls that byte `byte`. `_` matches anything, so every other case gives 0.
 
-That's the code's behavior, said as math: no variable or an empty one gives 0, and anything else gives its first byte.
+That's the code's behavior said as math: no variable, or an empty one, gives 0, and anything else gives its first byte. The test's `BUILD.bazel` sets `MODE` to `"fast"` and expects exit status 102, which is the byte for `f`.
 
 ## λ: a function with no name
 
-Sometimes a clause needs a small function on the spot. AnTT writes it with `λ`, and the guide compares it to a closure: "`λ n. n` is like `|n| n`". The names before the dot are the parameters, and the body comes after it.
+Sometimes a clause needs a small function on the spot. AnTT writes it with `λ`, and the guide compares it to a closure: `λ n. n` is like `|n| n`. The names before the dot are the parameters, and the body comes after it. Here's the smallest real one, from the guide's `Even` example in [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
 
-From [tests/programs/separate/b/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/b/src/lib.rt):
+```rust
+impl Model for Even {
+    ghost Value = { ℕ };
+    ghost Even = { λ n. n };
+}
+```
+
+`λ n. n` takes the struct's field `n` and returns it unchanged. [Rattle Invariants & Models](/invariants-and-models/) explains what this impl is for. A slightly bigger one, from [tests/programs/separate/b/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/b/src/lib.rt):
 
 ```rust
 impl<T> Model for Pair<T> {
@@ -88,28 +184,24 @@ impl<T> Model for Pair<T> {
 }
 ```
 
-This says what a `Pair<T>` looks like in contracts. Its value is a pair, `T × T`, and `λ left right. (left, right)` builds that pair from the struct's two fields. [Rattle Invariants & Models](/invariants-and-models/) covers `Model` properly. A little further down [tests/programs/separate/b/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/b/src/lib.rt) is this line:
+This `λ` takes two parameters, the struct's two fields, and builds a pair from them. A little further down the same file:
 
 ```rust
     ghost value = { λ pair. specs.larger (T-Score.value pair.0) (T-Score.value pair.1) };
 ```
 
-`pair.0` and `pair.1` pick the two halves. `T-Score.value` is the `value` member of the bound `T: Score`; the contract reference says a clause "calls the members of `T: Shape` `T-Shape`". So a pair's score is the larger of its halves' scores.
+`pair.0` and `pair.1` pick the two halves. `T-Score.value` is the `value` member of the bound `T: Score`: a clause calls the members of a bound `T: Shape` by the name `T-Shape`. So a pair's score is the larger of its two halves' scores.
 
 ## elim: a match inside a formula
 
-`elim` is AnTT's `match`. The guide says so directly: "`elim` is like `match`". The arms sit in square brackets, separated by `|`, and `↦` plays the part of `=>`.
-
-From [tests/programs/cat/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/specs/Lib.antt):
+`elim` is AnTT's `match`, as the guide says. The arms sit in square brackets, separated by `|`, and `↦` plays the part of `=>`. From [tests/programs/cat/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/specs/Lib.antt):
 
 ```text
 abbrev pub has_succeeded : Exchange → Bool
 has_succeeded call = elim call.result [ pos _ ↦ true | negsuc _ ↦ false ]
 ```
 
-`has_succeeded` looks at a system call's result: a `pos` integer gives `true`, and a `negsuc` one gives `false`. The same file describes a failed call by `last.result ≡ negsuc error`.
-
-You can write `elim` straight inside a clause too. This is one of `cat`'s, from [tests/programs/cat/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/src/main.rt):
+A call's `result` here is an integer, written either as `pos` of a number, for zero and up, or as `negsuc` of one, for the negative numbers. So `has_succeeded` says a call worked if its result isn't negative. You can write `elim` straight inside a clause too. This is one of `cat`'s, from [tests/programs/cat/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/src/main.rt):
 
 ```rust
     ensures io { elim result [ Ok _ ↦ specs.Behind io.new [] | Err _ ↦ specs.HasFailed io.new ] }
@@ -119,10 +211,10 @@ It matches on the function's `Result`: one promise for `Ok`, another for `Err`. 
 
 ## Names every clause can use
 
-Besides `specs`, `types`, `result` and the parameters, a clause gets the **prelude**. The contract reference says every clause has "the names of `logic/generated/src/Prelude.antt`, such as `length` and `max`". Two rules about those names trip people up.
+Besides `specs`, `types`, `result` and the parameters, a clause gets the **prelude**: common names such as `length` and `max`. Two rules about those names trip people up.
 
-- **Your own items don't count.** A clause can't name the crate's own functions or types, "so `max` and `Option` are the prelude's even if the crate defines them."
-- **Local names win.** A parameter, field or variable named like a prelude item hides it in that clause. Rename yours, or export the item from `specs/`.
+- **Your own items don't count.** A clause can't name the crate's own functions or types. The contract reference spells it out: "`max` and `Option` are the prelude's even if the crate defines them."
+- **Local names win.** A parameter, field or variable with the same name as a prelude item hides it in that clause. Rename yours, or export the item from `specs/`.
 
 For anything else, import it with a `ghost { ... };` block. Each holds one AnTT import with a whole path, and serves the whole file, module, trait or impl it sits in. These two lines are from the contract reference, [compiler/proving/statements/README.md](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md):
 
@@ -131,19 +223,19 @@ ghost { from Rattle.app.specs.Sizes use IsSmall, limit as bound, ◌≈◌ };
 ghost { use Rattle.core.specs.Traits.Cmp as cmp };
 ```
 
-`from` brings in items, and `use` brings in a module, here under the short name `cmp`. The `◌` in `◌≈◌` marks where an operator's operands go; the reference says "an operator's name has a `◌` for each operand." The same reference has the shortcut for your own specs: "To write just `larger`, add `ghost { from Rattle.CRATE.specs use larger };` to the file."
+`from` brings in items, and `use` brings in a whole module, here under the short name `cmp`. The `◌` in `◌≈◌` marks where an operator's operands go. To write just `larger` instead of `specs.larger`, the reference's tip is to add `ghost { from Rattle.CRATE.specs use larger };` to the file, with your crate's name in place of `CRATE`.
 
 :::tip[Two small traps]
-AnTT reserves some words, so a parameter called `data`, `record` or `open` is written between marks in a clause, as `«data»`. And the prelude's `ℕ` is `Prim.Native.Nat`'s. The reference warns that "the `ℕ` of `std.Nat` and the `length` of `std.List`, which AnTT's primer uses, don't fit a clause." That's why the specs in the repository bring in `ℕ` with `from Prim.Native.Nat use ℕ`.
+AnTT reserves some words, so a parameter called `data`, `record` or `open` has to be written between marks in a clause, as `«data»`. And the `ℕ` a clause sees is `Prim.Native.Nat`'s. The reference warns that the `ℕ` and `length` that AnTT's primer uses don't fit a clause, and the specs in the repository bring in `ℕ` with `from Prim.Native.Nat use ℕ`.
 :::
 
 ## Recap
 
-- Clauses see math: `u8` is a natural number `ℕ`, a `Vec` is a list, and signed numbers are `ℤ` with operators like `<ℤ`.
-- `≡` is equals, `×` is and, `⊎` is or, `→` is implies. Put spaces around every operator.
-- Function application has no parentheses: `specs.larger x y`. Parentheses only group.
-- `λ n. n` is a closure like `|n| n`, and `elim` is a `match`, with `↦` for `=>`.
-- Clauses get the prelude, `specs` and `types`. Anything else needs a `ghost { ... };` import.
+- Clauses see math: a `u8` is a natural number `ℕ`, a `Vec` is a list, and signed numbers are `ℤ`, with operators such as `<ℤ`.
+- `≡` is equals, `×` is and, `⊎` is or, `→` is implies, `⊤` is always true and `⊥` is never true.
+- Put spaces around every operator. `→` binds loosest, then `⊎`, then `×`, then `≡`.
+- Function calls have no parentheses: `specs.larger x y`. Parentheses only group.
+- `λ n. n` is a closure like `|n| n`, and `elim` is a `match`, with `↦` for `=>`. Anything beyond the prelude, `specs` and `types` needs a `ghost { ... };` import.
 
 Next up: [Rattle Total & Never Panics](/total-and-panics/).
 
@@ -156,14 +248,14 @@ Next up: [Rattle Total & Never Panics](/total-and-panics/).
 		answerIndex: 0,
 	},
 	{
-		question: "Which symbol means or in a clause?",
-		options: ["≡", "×", "⊎"],
-		answerIndex: 2,
+		question: "What does the clause specs.IsNan value → result ≡ 2047 promise when value is not a NaN?",
+		options: ["That the result is 0", "Nothing about the result", "That the function panics"],
+		answerIndex: 1,
 	},
 	{
 		question: "A crate defines its own function named max. What does max mean inside one of its clauses?",
-		options: ["The crate's own function", "The prelude's max", "It is always an error"],
-		answerIndex: 1,
+		options: ["The crate's own function", "It is always an error", "The prelude's max"],
+		answerIndex: 2,
 	},
 ]} />
 
@@ -171,6 +263,6 @@ Next up: [Rattle Total & Never Panics](/total-and-panics/).
 
 - [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the "Contracts" section introduces the notation
 - [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): signed integers, reserved words and the "Imports" section
-- [The contract reference](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): "The prelude" and "Imports" sections, with every rule about names
+- [The contract reference](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): "The prelude", "Bounds" and "Imports" sections, with every rule about names
 - [core's README](https://github.com/anthropics/rattle/blob/main/rattle/library/core/README.md): the "Reading a contract" table, for notation such as `x.now` and `total_if`
-- [AnTT primer](https://github.com/anthropics/rattle/blob/main/antt/docs/primer.md): section 4 covers `λ`, pairs, records and `elim` in depth
+- [AnTT primer](https://github.com/anthropics/rattle/blob/main/antt/docs/primer.md): section 4.1 on names and spaces, 4.4 on pairs and 4.5 on `elim`

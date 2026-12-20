@@ -1,11 +1,37 @@
 ---
 title: Rattle Cheat Sheet
-description: "Compact tables of Rattle syntax from the official docs: crate folders, attributes, contract clauses, notation, operators, proof files, build rules and commands."
+description: "Tables of Rattle syntax with a short real example for each: crate folders, marks, contract clauses, notation, operators, proof files, rules and commands."
 ---
 
 import Quiz from '../../components/Quiz.astro';
 
-This is the page to keep open while you read Rattle code. Every row comes from the guide, the reference or one of the library READMEs, trimmed to one line. When a row isn't enough, the lesson linked under each table has the full story.
+This is the page to keep open while you read Rattle code, the way you'd keep a phrase book open in a new country. Every row comes from the guide, the reference or one of the library READMEs, trimmed to one line, and each table has a short real example next to it. When a row isn't enough, the lesson linked under each table has the full story.
+
+## Start in the dialect
+
+Ordinary Rust works in Rattle once a file is in the Rust dialect. Here's a whole function from one of the first programs:
+
+```rust
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
+}
+```
+
+From [tests/first_programs/sequences/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/sequences/src/main.rt), lines 42 to 48.
+
+It's Euclid's method for the greatest common divisor: keep replacing the pair with the second number and the remainder until the second is zero. The program uses it to find the smallest number that every number from 1 to 15 divides. Because the file starts with `#![dialect(Rust)]`, `a % b` would panic on a zero divisor instead of needing a proof, and the `if` makes sure that never happens.
+
+| Way in | What you get |
+|---|---|
+| `#![dialect(Rust)]` at the top of a `.rt` file | Ordinary Rust: overflow and bad indices panic, floats may be NaN, every type can be dropped |
+| A file whose name ends in `.rs` | The same, with no attribute, and no contracts allowed in it |
+| `#![dialect(Rattle)]` in a submodule | Back to plain Rattle for that module |
+
+More in [Rattle Rust Dialect](/rust-dialect/).
 
 ## Crate folders
 
@@ -17,7 +43,7 @@ This is the page to keep open while you read Rattle code. Every row comes from t
 | `lemmas/` | Proofs that other crates may import |
 | `BUILD.bazel` | A `rattle_library` or `rattle_binary` rule |
 
-The crate's root is `src/main.rt` or `src/lib.rt`, and its name comes from the rule. A minimal binary rule, from [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
+The crate's root is `src/main.rt` or `src/lib.rt`, and its name comes from the rule. A minimal binary rule:
 
 ```python
 load("@rattle//bazel:rules.bzl", "rattle_binary")
@@ -27,6 +53,8 @@ rattle_binary(
     deps = ["@rattle//library/std"],
 )
 ```
+
+From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), lines 20 to 25.
 
 More in [Rattle Project Layout](/project-layout/).
 
@@ -48,11 +76,32 @@ More in [Rattle Project Layout](/project-layout/).
 | `#[test]` | A test. It's proved like any function and runs in a process of its own. |
 | `#[dyn_form(X)]` | On a type `G`: `G<dyn Trait>` means `X<dyn Trait>`. |
 
-More in [Rattle Total & Never Panics](/total-and-panics/) and [Rattle Linear Types & Drop](/linear-types/).
+A crate-wide mark goes at the top of the root file, like this line from the `cat` program:
+
+```rust
+#![never_panics]
+```
+
+From [tests/programs/cat/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/src/main.rt), line 6.
+
+With it, every function in the crate is held to "doesn't panic" unless it says otherwise. More in [Rattle Total & Never Panics](/total-and-panics/) and [Rattle Linear Types & Drop](/linear-types/).
 
 ## Contract clauses
 
-Clauses come after the signature and any `where`, in any order.
+Clauses come after the signature and any `where`, in any order. Here's the smallest kind, a getter that promises to return exactly what it holds:
+
+```rust
+    #[total]
+    pub fn count(&self) -> u8
+        ensures { result ≡ self.now }
+    {
+        self.count
+    }
+```
+
+From [tests/programs/separate/a/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/src/lib.rt), lines 50 to 55.
+
+`#[total]` is the mark, `ensures` is the clause, `result` is the return value, and `self.now` is what `&self` points to. The type `Tally` has a model that makes contracts see it as a plain number, which is why `result ≡ self.now` makes sense.
 
 | Written | Meaning |
 |---|---|
@@ -69,6 +118,17 @@ Clauses come after the signature and any `where`, in any order.
 | `spec { λ run. .. }` | The full form that the other clauses are shorthand for. |
 | `prove! { .. }` | In a body: a fact proved once, which later goals use as `known.prove`. Not part of the contract. |
 
+Closures take clauses too, after the result's type:
+
+```rust
+let next = |n: u8| -> u8
+    requires { n < 9 }
+    ensures { result ≡ n + 1 }
+{ n + 1 };
+```
+
+From [docs/REFERENCE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md), lines 202 to 205.
+
 More in [Rattle Contracts](/contracts/).
 
 ## Notation inside a clause
@@ -84,6 +144,7 @@ More in [Rattle Contracts](/contracts/).
 | `ℤ`, `<ℤ`, `+ℤ`, `pos 100` | signed integers and their own operators. Write -5 as `pos 0 -ℤ pos 5`. |
 | `f x y` | `f` applied to `x` and `y`, like `f(x, y)` |
 | `λ n. n` | a function, like the closure `\|n\| n` |
+| `xs ++ [ v ]` | the list `xs` with `v` added at the end |
 | `result` | the return value, in an `ensures` |
 | `x.now` | what a `&` points to |
 | `x.old`, `x.new` | what a `&mut` points to at the call, and when the borrow ends |
@@ -92,7 +153,16 @@ More in [Rattle Contracts](/contracts/).
 | `this-call.lock_limit` | what a total call may wait for has to be below this |
 | `«data»` | a parameter whose name AnTT reserves |
 
-More in [Rattle Contract Notation](/contract-notation/).
+`.old`, `.new` and `++` together, in the guide's example of a vector's `push`:
+
+```rust
+pub fn push(&mut self, value: T)
+    ensures { self.new ≡ self.old ++ [ value ] }
+```
+
+From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), lines 102 and 103.
+
+Read it as: when the borrow ends, the vector equals what it was before, with `value` added at the end. A clause sees a `Vec` as a list. More in [Rattle Contract Notation](/contract-notation/).
 
 ## Operators and what they owe
 
@@ -106,7 +176,7 @@ More in [Rattle Contract Notation](/contract-notation/).
 | `n as u8` | The number fits. |
 | Arithmetic on `f32` or `f64` | The result isn't NaN. |
 
-To wrap on purpose, use `wrapping_add` and the like. To allow NaN, use `std::num::MaybeNan<f64>`. More in [Rattle Operators](/operators/).
+To wrap on purpose, use `wrapping_add` and the like. To allow NaN, use `std::num::MaybeNan<f64>`. These goals apply in plain Rattle; in the dialect the same operators panic instead. More in [Rattle Operators](/operators/).
 
 ## In proof files
 
@@ -120,7 +190,17 @@ To wrap on purpose, use `wrapping_add` and the like. To allow NaN, use `std::num
 | `loop-x = λ now. ..` | A loop invariant in `proofs/Invariants.antt`, named after the loop's variable. |
 | `loop-index-measure = λ now. ..` | A measure, a number that decreases on each turn, so the loop ends. |
 
-More in [Rattle Proofs](/proofs/), [Rattle Tactics & Holes](/tactics/) and [Rattle Loop Invariants](/loops/).
+One fact proved once, in a function's body, for several goals to use:
+
+```rust
+let (left, right) = (a / 2, b / 2);
+prove! { left + right < 256 };
+left + right
+```
+
+From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), lines 174 to 176.
+
+Here `prove!` states once that the two halves add up to less than 256. It adds a goal named `prove`, which later goals can use as `known.prove`. It never runs, and it isn't part of the function's contract. More in [Rattle Proofs](/proofs/), [Rattle Tactics & Holes](/tactics/) and [Rattle Loop Invariants](/loops/).
 
 ## Rule attributes in BUILD.bazel
 
@@ -138,6 +218,14 @@ More in [Rattle Proofs](/proofs/), [Rattle Tactics & Holes](/tactics/) and [Ratt
 | `table_space` | How much address space generic code's tables get (256 MiB by default) |
 | `needs_type_depth` | The type depth from which the crate's proof holds |
 
+Allowing classical axioms, in one line:
+
+```python
+rattle_library(name = "shapes", axioms = ["Prim.Axiom.lem", "Prim.Axiom.ac"])
+```
+
+From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), line 190.
+
 ## Commands
 
 The two commands that [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md) starts you with, run from the repo's `rattle` folder:
@@ -147,8 +235,11 @@ echo hello | bazel run //tests/programs/cat   # prove a program that copies its 
 bazel test //tests/runner/stack:stack_test    # run a crate's #[test] functions
 ```
 
+From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md), lines 34 and 35.
+
 | Command | What it does |
 |---|---|
+| `bazel build //PACKAGE:NAME` | Builds and proves a crate. For a program, gives a verdict. |
 | `bazel run //PACKAGE:NAME.dev` | Rechecks only what changed. Gives no verdict. |
 | `bazel run //PACKAGE:NAME.dev -- --only PREFIX` | Narrows that check to some functions, picked by `PREFIX`. |
 | `NAME.tests.dev` | The same, for the crate's tests. |
@@ -164,10 +255,11 @@ More in [Rattle Build Commands](/building/).
 
 ## Recap
 
+- In the dialect, ordinary Rust like `gcd` needs no contract and gets a proof that it's safe.
 - A crate keeps code in `src/`, definitions in `specs/` and proofs in `proofs/`, with one Bazel rule.
 - Marks such as `#[total]` and clauses such as `requires` and `ensures` make up a contract.
 - Clauses are AnTT: `≡` for equals, `×` for and, `x.old` and `x.new` for a `&mut`.
-- Every operator that can fail leaves a goal, and `.dev` builds help you iterate on them.
+- Every operator that can fail leaves a goal in plain Rattle, and `.dev` builds help you iterate on them.
 
 Next up: [Rattle FAQ](/faq/).
 
@@ -186,8 +278,8 @@ Next up: [Rattle FAQ](/faq/).
 			answerIndex: 0,
 		},
 		{
-			question: "Which rule attribute skips a crate's proofs?",
-			options: ["o3 = True", "const_eval = True", "proved = False"],
+			question: "In ensures { self.new ≡ self.old ++ [ value ] }, what is self.old?",
+			options: ["The value after the call", "A copy that the function keeps", "What the reference pointed to at the call"],
 			answerIndex: 2,
 		},
 	]}
@@ -199,4 +291,4 @@ Next up: [Rattle FAQ](/faq/).
 - [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): every clause, rule attribute and limit in detail
 - [Reading a contract](https://github.com/anthropics/rattle/blob/main/rattle/library/core/README.md): the core README's notation tables
 - [The contract reference](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): the clauses beyond the common ones, and the prelude
-- [Getting started](https://github.com/anthropics/rattle/blob/main/rattle/README.md): requirements, build and test commands
+- [The Rust dialect](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md): everything `#![dialect(Rust)]` changes
