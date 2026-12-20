@@ -24,7 +24,8 @@ export default defineConfig({
 		starlight({
 			title: 'Rattle Tutorial',
 			logo: { src: './src/assets/logo.svg', alt: 'Rattle Tutorial logo' },
-			favicon: '/favicon.svg',
+			// New file names so browsers drop the cached old (green) icon. favicon.svg stays for anything that asks for it by name.
+			favicon: '/favicon-rt.svg',
 			customCss: ['./src/styles/custom.css'],
 			// Header: the RT∎ mark with the wordmark "rattle" (teal) "tutorial".
 			components: {
@@ -33,8 +34,8 @@ export default defineConfig({
 				ThemeProvider: './src/components/ThemeProvider.astro',
 			},
 			head: [
-				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '48x48', href: publicPath('favicon-48.png') } },
-				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: publicPath('apple-touch-icon.png') } },
+				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '48x48', href: publicPath('favicon-rt-48.png') } },
+				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: publicPath('apple-touch-icon-rt.png') } },
 				{ tag: 'meta', attrs: { name: 'theme-color', content: '#0f172a' } },
 				// The picture shown when a link to the site is shared.
 				{ tag: 'meta', attrs: { property: 'og:image', content: publicUrl('og-image.png') } },
