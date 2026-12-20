@@ -18,7 +18,9 @@ jobs:
         uses: actions/configure-pages@v5
       - name: Pass the address to the build
         run: |
-          echo "SITE_URL=${{ steps.pages.outputs.origin }}" >> "$GITHUB_ENV"
+          # GitHub reports http:// until the custom domain's certificate is ready; the site is always https.
+          origin="${{ steps.pages.outputs.origin }}"
+          echo "SITE_URL=${origin/#http:/https:}" >> "$GITHUB_ENV"
           echo "BASE_PATH=${{ steps.pages.outputs.base_path }}/" >> "$GITHUB_ENV"
       - uses: withastro/action@v3
         with:
