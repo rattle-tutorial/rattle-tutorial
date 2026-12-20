@@ -1,0 +1,215 @@
+---
+title: Rattle Loop Invariants
+description: "How to prove things about loops in Rattle: invariants and measures in proofs/Invariants.antt, the goals a loop creates, and the reference's full example."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Loops ask more of you than straight-line code. You have to say what stays true on every turn, and, when the function must finish, why the loop ends. This page shows where those two facts go, what goals a loop leaves, and walks through two real examples.
+
+## Two things a loop can need
+
+The guide defines both in two sentences:
+
+- An **invariant** is "a fact that holds on every iteration". You give one to prove something about a loop.
+- A **measure** is "a number that always decreases". You give one to prove that a loop, or a recursive function, terminates.
+
+You write the invariant yourself. The derivation README says plainly: "A tactic doesn't find a loop's invariant."
+
+When do you need a measure? The derivation README says a function "may run forever unless it is `#[total]`. Then each loop but a `for` also needs a measure." A `for` loop that's given no measure ends by how many items it has left, and the default tactic answers its goal. In a function that isn't total, only a loop under a lock with a level needs one.
+
+## Where they go
+
+Both go in `proofs/Invariants.antt`. That file is different from the other proof files. The derivation README explains that `Invariants.antt` "gives what goals are stated with, such as each loop's invariant. The other files prove the goals, and no answer can change one."
+
+So the invariant you write there becomes part of the goals. Then the default tactic, or your own answers in other files, prove those goals. One more difference: the files of `proofs/` are listed with `pub mod` lines, but the reference says `proofs/Invariants.antt` "takes no such line". In `vec/app`, for example, `proofs/Lib.antt` lists `Main` and `Nodes` and never mentions `Invariants`.
+
+## The reference's full example
+
+The reference walks through a function in a crate named `spikes`. It counts how many readings are above a limit. First the spec, which counts the same thing on a list:
+
+```text
+abbrev pub above : ℕ → List ℕ → ℕ
+above _ [] = 0
+above limit (x ∷ rest) = cond (ltb limit x) 1 0 + above limit rest
+```
+
+Then the code:
+
+```rust
+#[total]
+fn count_above(readings: &[u32], limit: u32) -> usize
+    ensures { result ≡ specs.above limit readings.now }
+{
+    let mut count = 0;
+    for &x in readings {
+        if x > limit {
+            count += 1;
+        }
+    }
+    count
+}
+```
+
+And its `proofs/Invariants.antt`:
+
+```text
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.spikes.crate.given use count_above-given
+from Rattle.spikes.specs use above
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from native.List use length, take
+from std.Path use ◌≡◌
+
+abbrev pub count_above {𝓁} : count_above-given {𝓁, _}
+count_above = record {
+  loop-x = λ now. (now.count + above now.limit now.x-iterator ≡ above now.limit now.readings.now) × (now.count + length now.x-iterator ≤ length now.readings.now);
+}
+```
+
+All three blocks are from [docs/REFERENCE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md), section "A loop".
+
+Here's how to read the invariants file:
+
+1. The first two lines are the usual header, but the module is called `invariants`.
+2. `count_above-given` comes from `Rattle.spikes.crate.given`. The reference says that module "has what `Invariants.antt` gives" each function. It's a record type, and you fill it in, just as you fill in a needs record in a proof.
+3. `{𝓁, _}` passes two levels. The derivation README says that when `f` has a loop invariant, `f-given` takes a second level, "which AnTT infers from `f-given {𝓁, _}`".
+4. `loop-x` is the loop's name. The reference: "The loop is named after its variable". This is a `for &x` loop, so it's `loop-x`.
+5. `λ now.` receives the loop's state on some turn. `now.count` and `now.limit` are variables. `now.x-iterator` is, in the reference's words, "the list of what is left". `now.readings.now` is the whole slice: `readings` is a `&`, and an invariant sees what a `&` points to as its `.now`.
+6. The `×` joins two facts, so the invariant says both.
+
+The reference sums them up: "The first half of the invariant gives the `ensures`, and the second shows that `count` doesn't overflow."
+
+You can check the first half against the spec. The count so far, plus the count in what's left, equals the count in the whole slice. When the loop ends, nothing is left, and `above _ [] = 0`, so `count` equals `above limit readings`. That's the `ensures`. The second half says `count` plus the length of what's left is at most the slice's length. So `count` never passes the length, and the derivation README says a slice's length is known to be a `usize`.
+
+The reference finishes: "The default tactic proves each goal." And this loop "needs no measure", since it's a `for` loop. One that needs a measure has a second field, such as `loop-index-measure = λ now. length now.bytes - now.index`.
+
+## A loop with a measure
+
+The `vec/app` test program has a `while` loop in a total function, so it needs a measure as well as an invariant. `Node::sum` adds up a node's value and the sums of its children:
+
+```rust
+    #[total]
+    fn sum(&self) -> u8
+        requires { specs.sum self.now < 256 }
+        ensures { result ≡ specs.sum self.now }
+    {
+        let mut total = self.value;
+        let mut index = 0;
+        while index < self.children.len() {
+            total += self.children.at(index).sum();
+            index += 1;
+        }
+        total
+    }
+```
+
+From [tests/programs/vec/app/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/src/main.rt), lines 39 to 51.
+
+```text
+abbrev pub impl-Node-sum-size : RefValue Node → ℕ
+impl-Node-sum-size self = size self.now
+
+abbrev pub impl-Node-sum {𝓁} : impl-Node-sum-given {𝓁, _}
+impl-Node-sum = record {
+  loop-index = λ now. now.total + sum_from now.index (children now.self.now) ≡ sum now.self.now;
+  loop-index-measure = λ now. length (children now.self) - now.index;
+}
+```
+
+From [tests/programs/vec/app/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/proofs/Invariants.antt), lines 23 to 30.
+
+- The loop is `loop-index`. For a loop that isn't a `for`, the derivation README says the name comes from "the first variable that its first exit tests", and the test is `index < self.children.len()`.
+- The invariant has the same shape as before. `sum_from now.index ...` is the sum of the children from position `index` on, as defined in the crate's `proofs/Invariants/Trees.antt`. So: the total so far, plus the children still to visit, equals the node's whole sum.
+- The measure is the number of children minus `index`. It drops by one on every turn.
+- Look at `now.self.now` in the invariant and plain `now.self` in the measure. That follows the reference's rule: "An invariant sees what a `&` variable points to as its `.now`, and a measure sees it directly."
+- `sum` also calls itself on each child. A total recursive function needs a size, and the reference says it's given "as `abbrev pub f-size`". That's `impl-Node-sum-size`.
+
+## The goals a loop creates
+
+The derivation README's own example marks, in comments, where each goal comes from:
+
+```rust
+#[total]
+pub fn last_mut(mut list: &mut List) -> &mut u8
+    ensures found { result.old ≡ specs.last list.old }
+    ensures updates { list.new ≡ specs.set_last list.old result.new }
+{
+    loop {                                      // loop-list-init
+        match list {
+            List::Last(item) => return item,    // returns-in-Last-clause-found and -updates
+            List::Cons(_, rest) => list = rest, // loop-list-preserved and -smaller
+        }
+    }
+}
+```
+
+From [compiler/proving/derivation/README.md](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md), section "Goals".
+
+Ignore the contract for now and read the comments. `loop-list-init` sits at the top of the loop. `loop-list-preserved` and `loop-list-smaller` sit on the line that goes round again. In plain words: you prove the invariant holds when the loop starts, that one turn keeps it, and that the measure got smaller.
+
+The `vec/app` crate sets no default tactic, so its [proofs/Nodes.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/proofs/Nodes.antt) answers every goal of `Node::sum` itself. Among them are `loop-index-init`, `loop-index-preserved` and `loop-index-smaller`. Its later answers read the invariant as `known.loop-index.invariant`.
+
+## What an invariant can see
+
+The derivation README lists the names an invariant gets:
+
+| Name | What it is |
+|---|---|
+| `args`, `this-call` | The arguments as they were on entry, and the call itself |
+| `x` | Each variable in scope that isn't moved |
+| `x-initial` | For a variable the loop changes, its value on entry |
+| `x-2` | A variable that's shadowed |
+| `x-iterator` | In `for x in items`, the iterator |
+| `x`, `x-end` | In `for x in a..b`, the counter and the end |
+| `fields_of-x` | The fields of a struct that's open there |
+
+The measure sees the current value of each variable that's still used and isn't lent or pinned.
+
+:::caution[Names follow your code]
+A loop's name comes from its code, so edits can rename it. The derivation README gives an example: "Writing `i < n` as `n > i` does rename `loop-i`." The detailed threat model adds that where variables share a name, an invariant "can mean another of them than the code does, so give them different names."
+:::
+
+When a loop goal won't prove, look at the invariant first. The derivation README says "A false goal usually means that the code is wrong, or that an invariant or a contract says too little." An invariant that leaves out a fact you need later, such as the bound that stops `count` overflowing above, leaves a goal that can't be proved.
+
+## Recap
+
+- An invariant holds on every turn. A measure is a number that always decreases.
+- Both go in `proofs/Invariants.antt`, which states goals; other proof files answer them.
+- In a `#[total]` function, every loop but a `for` needs a measure.
+- A loop is named after its variable, as in `loop-x` or `loop-index`, and leaves goals such as `-init`, `-preserved` and `-smaller`.
+- An invariant sees a `&` as `.now`, and a measure sees it directly.
+
+Next up: [Rattle Operators](/operators/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Which file holds a loop's invariant and measure?",
+			options: ["src/main.rt", "proofs/Invariants.antt", "BUILD.bazel"],
+			answerIndex: 1,
+		},
+		{
+			question: "In a #[total] function, which loops need a measure?",
+			options: ["Every loop except a for loop", "Only for loops", "No loops, the default tactic finds one"],
+			answerIndex: 0,
+		},
+		{
+			question: "In count_above, what is now.x-iterator?",
+			options: ["The index of the current item", "The whole slice", "The list of what is left"],
+			answerIndex: 2,
+		},
+	]}
+/>
+
+## Read more
+
+- [Rattle reference, A loop](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the full `count_above` example and the rules on what invariants and measures see
+- [Derivations README, Goals](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): when a loop needs a measure, how loops are named and what an invariant sees
+- [vec/app's Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/proofs/Invariants.antt): a real invariant, measure and recursion sizes
+- [vec/app's Nodes.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/proofs/Nodes.antt): the loop goals of `Node::sum`, answered by hand
+- [A guide to Rattle, Proofs](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the short definitions of invariant and measure

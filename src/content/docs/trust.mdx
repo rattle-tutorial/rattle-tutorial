@@ -1,0 +1,154 @@
+---
+title: What Rattle Proves
+description: "What a verified Rattle build guarantees and what it still trusts: the front end, AnTT, the x86 and Linux model, axioms, foreign code and unproved builds."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+"Verified" is a big word, so it pays to know exactly what it covers. A Rattle verdict is a strong statement about your program, but it rests on parts that nobody has proved: the compiler's front end, the proof checker and a model of the machine. This page lays out what you get, what you're trusting, and what you still have to read yourself.
+
+## What a verified build guarantees
+
+The threat model says that, "assuming that the trusted base is correct," every run of a verified executable:
+
+- has no undefined behavior, for any input and any thread schedule;
+- meets `main`'s contract, including never panicking if the contract says so;
+- terminates if `main` is total, no thread is starved, and Linux answers the runtime's calls.
+
+A few terms. The **trusted base** is everything the proofs rely on without proving it. **Undefined behavior** is what you get when code breaks the language's rules, such as reading memory that was already given back: after that, anything can happen. A **verdict** is what a successful proved build hands you, the checked claim about your program.
+
+The design goal is that "you can trust a program without reading its proofs, even if their author is careless or looking for a shortcut." Proofs can't contain holes or add their own axioms, and specs can't depend on `proofs/`.
+
+You can see a program's whole claim written out. Many test programs spell it out in `proofs/Guarantee.antt`. Here is the one for `quadratic`:
+
+```text
+-- What the verdict claims. This fails if `main` loses a mark or a clause.
+from RattleGenerated.Prelude use ThisTarget
+mod Guarantee ⦃this_target : ThisTarget⦄ where
+
+from Rattle.quadratic.contracts use main-guarantee
+from RattleGuarantees.Guarantee use NoIo, usual_assumptions
+from std.Bool use false
+from std.Option use none, some
+from std.Path use refl, ◌≡◌
+
+its_claim {𝓁} : main-guarantee {𝓁} ≡ λ _. record {
+  always = NoIo;
+  ensures = λ status _. status ≡ 3;
+  may_panic = false;
+  total = some usual_assumptions;
+  detaches = false;
+  limit = none;
+}
+its_claim = refl
+```
+
+From [tests/programs/quadratic/proofs/Guarantee.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/quadratic/proofs/Guarantee.antt).
+
+- `always = NoIo`: at every moment, the program has made no system call.
+- `ensures = λ status _. status ≡ 3`: when it ends, the exit status is 3.
+- `may_panic = false`: it never panics.
+- `total = some usual_assumptions`: it ends. The guarantees README says a total claim holds "provided that the run is fair".
+- `detaches = false`: it leaves no thread behind, so every thread returns.
+- `limit = none`: the claim sets no limit, which would say which system calls a run may request.
+- `its_claim = refl` asks AnTT to check that the compiler's reading of `main` works out to exactly this record. The comment says the check "fails if `main` loses a mark or a clause."
+
+The programs README notes that such a file "is only a test, which a program doesn't need." For code you don't trust, the threat model details suggest writing this claim yourself, and not relying "on the author's copy of that file."
+
+## From your source to the bytes
+
+**MIR** is the compiler's intermediate representation, a simpler form of your program. The proofs are about MIR, not your source text.
+
+| Step | Proved? | What a bug there could do |
+|---|---|---|
+| Source to MIR (the front end) | No. It's proven memory safe apart from its calls into AnTT, but trusted to be correct. | Prove a different program than the one you wrote |
+| Your contracts over MIR | Yes, and AnTT checks every proof | |
+| MIR to the executable (the backend) | Yes, for programs without foreign code | |
+| The executable on real hardware | No. The proofs end at a model of x86 and Linux, which is tested. | Let a real machine behave differently from the model |
+
+The top-level README explains the first row: "Because the surface language does not currently have defined semantics, the frontend's compilation of Rattle source to MIR is trusted." The borrow checker and the proof generator aren't trusted at all, "since AnTT checks their output."
+
+## The rest of the trusted base
+
+From the threat model's list:
+
+- **AnTT**: its kernel, elaborator and cache. "Its kernel and elaborator are new, and no person has read the kernel line by line."
+- **The definitions**: MIR's semantics, the program logic, the statements of the theorems, and the standard library's contracts. Those library contracts are what rule out heap overflows, reading freed memory and double frees.
+- **The machine model**: its Lean version "is tested (often on an emulated processor) but not proven to match real systems."
+- **The `rattle` executable**: the backend's source is verified, but the binary you run isn't, since it statically links AnTT and musl. The bootstrap starts from AnTT built with Cargo, which "trusts the production implementation of AnTT in Rust". You can recheck the backend's proofs with AnTT alone.
+- **The build**: Bazel, Rattle's build rules, their caches and SHA-256.
+
+The proofs also assume "an x86-64-v3 processor that our model covers and a kernel that behaves as Linux 6.18 intends." Nothing checks this at run time. Among the main assumptions: no debugger is attached, file descriptors 0, 1 and 2 are open at startup, and the program never opens a special file such as its own memory in `/proc`. The programs README draws the practical lesson: once a program opens such a file, "Nothing is claimed, not even memory safety", so "a program that takes paths from others needs a sandbox."
+
+## Axioms
+
+An **axiom** is a fact that's assumed without proof. Proofs can't use any by default. If you need classical math, the guide shows how to allow excluded middle (every statement is either true or false) and choice:
+
+```python
+rattle_library(name = "shapes", axioms = ["Prim.Axiom.lem", "Prim.Axiom.ac"])
+```
+
+From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md).
+
+Every crate that depends on this one has to list the same axioms, and verifying a program prints each axiom's name and type. The threat model is candid about the risk: "We expect AnTT to be consistent with those two, but this has not been proven." Rattle's own logic, standard library and compiler use none.
+
+## Foreign code
+
+Calling C changes the deal. "Each foreign function's contract becomes an axiom, and one false axiom voids every guarantee, including memory safety." Such programs are only verified down to MIR, so you also trust "the backend's handling of them, the linker, libc and everything else in the executable." The verdict prints these axioms and writes them to `NAME.verdict.axioms`. Read them carefully.
+
+## Builds without proofs
+
+`proved = False` in a rule, or `rattle build --unproved`, skips the proofs. That's handy while you iterate, but the README is blunt: "Rattle makes no guarantees for these builds, and even safe code can corrupt memory."
+
+## What you still have to read
+
+You don't need to read `proofs/`, because AnTT checks it. You do need to read the contracts and specs, "including any `lemmas/` that they import." A contract can say less than it seems to. The threat model's example: "`Some LIMIT` in a pattern binds a new variable and matches any `Some`." The details page gives the fix, writing `result ≡ Some types.LIMIT`.
+
+The front end also "silently miscompiles some programs", for example "by picking a different method than you would expect." Such a program can still be verified, because the proof describes the MIR that the front end produced.
+
+## How much it has been tested
+
+The front end was compared against an independent compiler, and the backend was fuzzed against the MIR interpreter. Then came an audit, which didn't cover AnTT or the machine model. It "found no miscompilations in the verified backend for programs without foreign code, but it found dozens of bugs in the front end, foreign code support and contracts." The threat model's advice is worth keeping in mind: "since every search has found something, you should expect more."
+
+:::note[A useful way to think about it]
+A verdict moves the question from "is this code right?" to "are these contracts what I meant, and do I accept the trusted base?" That's a smaller question, but it's still yours to answer.
+:::
+
+## Recap
+
+- A verified build promises no undefined behavior, that `main`'s contract holds, and that a total `main` ends on a fair run.
+- The proofs are about MIR. The front end, AnTT, the machine model, the `rattle` binary and the build are trusted.
+- Axioms and foreign functions' contracts are assumed, printed by the verdict, and can void everything if false.
+- Builds without proofs guarantee nothing, and you still have to read contracts and specs yourself.
+
+Next up: [Rattle Cheat Sheet](/cheat-sheet/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Which step of compilation is trusted rather than proved?",
+			options: ["MIR to executable", "Your contracts over MIR", "Source to MIR, the front end"],
+			answerIndex: 2,
+		},
+		{
+			question: "What happens to the guarantees if one foreign function's axiom is false?",
+			options: ["Every guarantee is void, memory safety included", "Only that function is affected", "The build fails"],
+			answerIndex: 0,
+		},
+		{
+			question: "What do you need to read to know what a crate promises?",
+			options: ["Every file in proofs/", "Its contracts and specs, with the lemmas they import", "Only its BUILD.bazel"],
+			answerIndex: 1,
+		},
+	]}
+/>
+
+## Read more
+
+- [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): the summary of guarantees, the trusted base and known holes
+- [Threat model details](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL_DETAILS.md): the full assumptions, contracts that mislead, and how it was tested
+- [What is proved of a program](https://github.com/anthropics/rattle/blob/main/rattle/logic/guarantees/README.md): the statement a verdict proves, and its limits
+- [The bootstrap](https://github.com/anthropics/rattle/blob/main/rattle/bootstrap/README.md): each stage of building the compiler, and what it trusts
+- [The top-level README](https://github.com/anthropics/rattle/blob/main/README.md): security considerations in one short list

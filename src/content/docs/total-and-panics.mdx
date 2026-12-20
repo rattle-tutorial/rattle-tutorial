@@ -1,0 +1,207 @@
+---
+title: Rattle Total & Never Panics
+description: "What #[total], #[never_panics], #[unconfined] and #[partial] promise, how crate-wide defaults work, and what the marks on main claim about a program."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+A function's clauses say what it returns. Its **marks** answer three other questions: can it panic, does it always finish, and may it do IO? Marks are attributes, written above a function or once for a whole crate. This page covers each one, compares two programs that differ by a single mark, and ends with what the marks on `main` claim about a program.
+
+## The marks at a glance
+
+| Mark | What it promises |
+|---|---|
+| No mark | No undefined behavior and no IO of its own, "but it may panic or never return" |
+| `#[never_panics]` | "The function doesn't panic." |
+| `#[total]` | "The function doesn't panic, and it terminates if no thread is starved." |
+| `#[unconfined]` | "The function may exit and do any IO, such as `println!`." |
+| `#[partial]` | Opts one function out of a crate's `#![total]` default |
+
+Marks and clauses are independent. The `max` function from [Rattle Contracts](/contracts/) has both: `#[total]` says it finishes without panicking, and its `ensures` says what it returns when it does.
+
+## Two programs, one mark apart
+
+The `reports` test program shows what a missing mark allows. From [tests/programs/reports/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/reports/src/main.rt):
+
+```rust
+//! It claims to make no system call, and its panic still prints.
+
+fn main() -> u8
+    ensures { result ≡ 7 }
+{
+    core::panicking::abort("there is no seven")
+}
+```
+
+This proves, though it never returns 7. It never returns at all. The guide defines `ensures { Q }` as "`Q` holds if the function returns", so the promise is never put to the test, and with no mark a panic is allowed. A panic doesn't unwind: it "kills the process with `SIGILL` without running any destructors". The test script checks that this one prints `panicked: there is no seven` to standard error.
+
+Now the version next to it, from [tests/programs/reports/never/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/reports/never/src/main.rt):
+
+```rust
+//! It links the same code, and is proved not to reach it.
+
+#[total]
+fn main() -> u8
+    ensures { result ≡ 7 }
+{
+    Some(7).unwrap()
+}
+```
+
+`unwrap()` can panic in general. Here the mark says this call can't, and the proof has to show it: the value is `Some(7)`, so the panicking path is never reached. Now the `ensures` means something, since the function is promised to return.
+
+Many programs spell out their claim in a `proofs/Guarantee.antt` file. The programs README calls that "only a test, which a program doesn't need", but it shows the difference well. Here's the first program's, from [tests/programs/reports/proofs/Guarantee.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/reports/proofs/Guarantee.antt):
+
+```text
+its_claim {𝓁} : main-guarantee {𝓁} ≡ λ _. apart_from_reports (record {
+  always = NoIo;
+  ensures = λ status _. status ≡ 7;
+  may_panic = true;
+  total = none;
+  detaches = true;
+  limit = none;
+})
+```
+
+And of the second, from [tests/programs/reports/never/proofs/Guarantee.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/reports/never/proofs/Guarantee.antt):
+
+```text
+its_claim {𝓁} : main-guarantee {𝓁} ≡ λ _. record {
+  always = NoIo;
+  ensures = λ status _. status ≡ 7;
+  may_panic = false;
+  total = some usual_assumptions;
+  detaches = false;
+  limit = none;
+}
+```
+
+Both make no system call (`NoIo`) and give exit status 7 if they get that far. The first allows a panic and claims nothing about ending. The second rules out a panic and claims that it ends. The first is also wrapped in `apart_from_reports`, which fits the README's note that in `reports` "a panic prints, under a claim of no IO." The docs don't explain `detaches` and `limit` in detail, so this lesson leaves them alone.
+
+## What #[total] really promises
+
+- **Ending assumes a fair run.** The programs README says "a claim to end holds only of fair runs, in which no thread is starved."
+- **No IO.** "A system call may block, so total code does no IO," says the guide. The reference's one exception is a foreign function "whose axiom says that it returns".
+- **Loops need a measure.** The derivation README says that in a `#[total]` function "each loop but a `for` also needs a measure", a number that always goes down, and recursion needs a size. See [Rattle Loop Invariants](/loops/).
+- **For `async fn`, it's about polls.** It "means that each poll returns, and not that the future finishes."
+- **The stack is never covered.** "No contract rules out running out of stack."
+
+Totality matters for threads too. The guide says Rattle proves a program can't deadlock only if its `main` is `#[total]`, and the reference says such a `main` "can't read or write, so its only output is its exit status." Threads have their own lesson, [Rattle Threads & Locks](/threads/).
+
+## Defaults for a whole crate
+
+Put `#![total]` or `#![never_panics]` (note the `!`) at the crate root, and it becomes the default for every function. The `cancel` program starts with `#![total]`, and `cat` with `#![never_panics]`.
+
+A function that can't meet the default opts out with `#[partial]`. This one is from a crate whose root has `#![total]` near the top, [tests/programs/destructors/uses/buffer/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/destructors/uses/buffer/src/main.rt):
+
+```rust
+/// A call through a `dyn` is partial, so it is never inside a destructor.
+#[partial]
+fn through_a_dyn(log: Log) {
+    let lender: &dyn Lender = &log;
+    lender.repay();
+}
+```
+
+The comment gives the reason: the call goes through a `dyn`, and the `repay` method behind it is itself `#[partial]` in this file. The reference adds that `#[partial]` cancels `#![total]` "even on `main`, or on a type for its derives".
+
+Two more defaults: `#![total(derives)]` covers the standard derives, constants and closures in statics, but leaves out every function whose body you or a macro wrote. And crates in the Rust dialect "generally default to `#[unconfined]`, so they can do IO anywhere."
+
+## In between: total_if and panics_only_if
+
+Sometimes the honest answer is "it depends", and two clauses let you say on what. This function is from the `counter` program, which counts on two threads, in [tests/programs/counter/src/counters.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/src/counters.rt):
+
+```rust
+pub fn count_from_zero() -> u32
+    ensures { result ≡ 200 }
+    total_if { 2 < this-call.lock_limit }
+    panics_only_if { ⊥ }
+{
+    crate::count_on_two_threads::<()>(Tally { count: 0, brand: PhantomData }, Part(PhantomData), Part(PhantomData))
+}
+```
+
+- `panics_only_if { K }` means that if it panics, `K` holds. With `⊥`, a statement that's never true, it never panics.
+- `total_if { T }` means that it ends if `T` holds. A total caller gets a goal to prove `T`.
+- `this-call.lock_limit` bounds what a total call may wait for. The `std` README explains the 2: destructors may take a lock at level 0, "so a total `spawn` or `join` needs a lock limit above 2."
+
+These clauses replace the crate's default for that function. `main` can't have either, but a total `main` can still call this function: the contract reference says `main`'s lock limit is 2^32 unless the crate's specs set another.
+
+## What the marks on main claim
+
+`main`'s contract is the whole program's claim. The programs README spells out each part.
+
+| On `main` | What the program claims |
+|---|---|
+| An `ensures` | It "holds if it returns or exits". With no mark, it may still panic or run forever. |
+| `#[never_panics]` | No panic. A crate's `#![never_panics]` counts too. |
+| `#[total]` | No panic, and it ends. `main`'s own `#[partial]` cancels a crate's `#![total]`. |
+| No `io` clause | It makes no system call, unless it has no clause at all and the crate's root is in the Rust dialect. |
+| `#[unconfined]` | Nothing about its IO or its exit status. |
+
+That exception in the fourth row is how ordinary Rust programs work. Here's the `hello` program, from [tests/programs/hello/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/hello/src/main.rt):
+
+```rust
+#![dialect(Rust)]
+
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+fn main() -> io::Result<ExitCode> {
+    let text = "hello\n";
+    io::stdout().write_all(text.as_bytes())?;
+    Ok(ExitCode::SUCCESS)
+}
+```
+
+The repo's expected output, from [tests/programs/hello/output](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/hello/output), is:
+
+Output:
+
+```text
+hello
+```
+
+Its `main` has no clause and the root is in the dialect, so it may do any IO. The guide gives the other side of the deal: "A `main` that uses `println!` has to be unconfined, so it can't be total or have an `ensures`." Claims about output need the clauses in [Rattle IO Contracts](/io-contracts/).
+
+:::caution[Marks on generic functions]
+The reference says that on a generic function "each mark assumes the same of its bounds' methods", even methods it never calls. So a `#[total]` generic function is only total for types whose trait methods are total too. If it calls none, write `total_if { ⊤ }` and `panics_only_if { ⊥ }` instead of the mark, so callers needn't prove anything about them.
+:::
+
+## Recap
+
+- No mark allows a panic and a run that never ends. An `ensures` only has to hold if the function returns.
+- `#[never_panics]` rules out panics. `#[total]` also promises the function ends, on a fair run, and so it can't do IO.
+- `#![total]` and `#![never_panics]` set a crate default, and `#[partial]` opts a function out.
+- `total_if` and `panics_only_if` say when a function ends or may panic.
+- On `main`, the marks become the program's claim. An `#[unconfined]` `main` claims nothing about IO or its status.
+
+Next up: [Rattle References in Contracts](/references-in-contracts/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "A function has no mark and ensures result ≡ 7, but it always panics. Does it prove?",
+		options: ["No, because the ensures is false", "Yes, because an ensures only has to hold if the function returns", "Only in the Rust dialect"],
+		answerIndex: 1,
+	},
+	{
+		question: "Why can a total function not do IO?",
+		options: ["A system call may block, so it might never end", "IO always needs unsafe code", "Total functions cannot take arguments"],
+		answerIndex: 0,
+	},
+	{
+		question: "What does #[partial] do?",
+		options: ["It makes a function total", "It lets a function print", "It opts a function out of the crate's #![total] default"],
+		answerIndex: 2,
+	},
+]} />
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the table of clauses and marks, and the "Threads" section on deadlocks
+- [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the "Contracts" section, with crate defaults, `total_if` and `panics_only_if`
+- [The programs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/README.md): "What `main`'s contract claims" and the table of what each program shows
+- [The contract reference](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): "The spec that each word means", how each mark becomes a formal spec
+- [tests/programs/reports/never/proofs/Guarantee.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/reports/never/proofs/Guarantee.antt): a total program's claim, spelled out

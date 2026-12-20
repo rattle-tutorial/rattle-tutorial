@@ -1,0 +1,208 @@
+---
+title: Rattle Proofs
+description: "How Rattle turns your code into named goals, how a proof file answers them with a needs record and known facts, and what the build prints about axioms."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+A contract says what a function promises, and a proof is what makes the build accept it. This page shows what the compiler asks you to prove, what it gives you to work with, and how a real proof file answers, line by line. It builds on [Rattle AnTT Basics](/antt-basics/).
+
+## Goals: what the compiler asks of you
+
+You don't prove everything yourself. In the guide's words: "For most safe code, the compiler handles the reasoning about memory and leaves you a list of goals, which are the facts that it needs you to prove."
+
+Each goal has a name that says where it came from. The derivation README lists the names:
+
+| What the code does | Goal name | What you prove |
+|---|---|---|
+| Returns, under an `ensures` | `returns` (or `returns-clause-NAME` for a named clause) | The return value meets the clause |
+| `let sum = a + b` | `overflow_add-sum` | The addition doesn't overflow |
+| A division that sets `q` | `nonzero_div-q` | The divisor isn't zero |
+| An `as` cast that sets `small` | `cast-small` | The number fits |
+| Indexes `a` | `in_bounds-a` | The index is in bounds |
+| Calls a function with a `requires` | `CALLEE-requires` | The callee's `requires` holds |
+
+Arithmetic goals are named after the variable that gets the value. Here is a small real case, from the `macros` test program. The file starts with `#![total]`, and `BASE` is a constant defined as `u8::MAX / 25`:
+
+```rust
+fn main() -> u8
+    ensures { result ≡ 20 }
+{
+    let _digits = (digit('1'), Some('1'), Some(1u32));
+    double_of_next(BASE - 1)
+}
+```
+
+From [tests/programs/macros/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/src/main.rt), lines 49 to 54.
+
+And here is its proof, from the crate's `proofs/Lib.antt`:
+
+```text
+pub main {𝓁} : main-needs {𝓁}
+main = record {
+  overflow_sub-result = λ known. omega;
+  double_of_next-requires = λ known. omega;
+  returns = λ known. omega;
+}
+```
+
+From [tests/programs/macros/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/proofs/Lib.antt), lines 20 to 25.
+
+Three goals, three fields. `overflow_sub-result` is about `BASE - 1`, `double_of_next-requires` is the callee's `requires { value < 100 }`, and `returns` is the `ensures`. `omega`, a tactic for arithmetic, answers each one. It helps that goals see a constant's value, which the derivation README says "computes".
+
+## The needs record
+
+The compiler generates the `main-needs` type. The guide explains: "The compiler generates a record type, `needs.max-needs`, with one field for each of `max`'s goals. A proof is a value of this type, so proving a function is like filling in a struct."
+
+These records live in `Rattle.CRATE.crate.needs`. The compiler finds an answer by its name, so the name matters. A function `f` in module `m` is `m-f`, and crate `a`'s methods `Tally::new` and `Tally::count` become `impl-Tally-new` and `impl-Tally-count`.
+
+You don't have to answer every goal in one record. The derivation README gives the options, and the first that applies wins:
+
+| You write | What it answers |
+|---|---|
+| `pub f-by_hand : goals.f` | All of `f`'s contract, by a proof by hand in place of the generated one |
+| `pub f {𝓁} : f-needs {𝓁}` | All of `f`'s goals |
+| `pub f-GOAL {𝓁} : f-GOAL-goal {𝓁}` | That one goal |
+| In `proofs/Lib.antt`, a default tactic | Each goal that it can |
+
+The first row is for raw pointers, and for now some safe code. The guide warns it's "much more work", and [BY_HAND.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/BY_HAND.md) covers it. The last row is covered in [Rattle Tactics & Holes](/tactics/).
+
+## What is known
+
+Each field of the record is a function. Its argument, which real files call `known`, holds the facts the compiler gives you at that point. The guide calls `λ known. ..` "a closure, and its argument holds the facts that you can use."
+
+The facts are named after the steps of your code. Some rows of the derivation README's table:
+
+| Step in the code | Name in `known` | What it holds |
+|---|---|---|
+| The start of the function | `args`, `requires` | Each argument, each `requires` clause |
+| A call | The callee's name, as in `known.new` | `result`, `ensures` |
+| An operator | The variable it sets, as in `known.sum` | `result`, `is` |
+| A test | As in `if-done` | `is` |
+| A branch, once its arms join | As in `if-x-y` | The changed places, and `branch` |
+| A loop | As in `loop-index` | The changed places, and `invariant` |
+
+A call's `ensures` has a field per clause, and a first clause with no name is `value`. So `known.new.ensures.value` is the `ensures` of a call to `new`. Numbers also come with their ranges, such as a `u8` being below 256.
+
+## The max proof, line by line
+
+Here is the function from [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), section "Contracts", again:
+
+```rust
+#[total]
+pub fn max(x: u8, y: u8) -> u8
+    ensures { result ≡ specs.larger x y }
+{
+    if x < y { y } else { x }
+}
+```
+
+It has one goal, `returns`. This is the guide's copy of its proof. The real file, [tests/programs/separate/a/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/proofs/Lib.antt), has the same lines plus proofs for the crate's other functions:
+
+```text
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.a.crate.needs as needs
+from std.Logic use inl, inr
+
+pub max {𝓁} : needs.max-needs {𝓁}
+max = record { returns = λ known. elim known.if-x-y.branch [ inl way ↦ grind_qf | inr way ↦ grind_qf ] }
+```
+
+From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), section "Proofs".
+
+1. The first two lines are the boilerplate a proof file starts with. The reference says they're there "since contracts take the target as a parameter". The name after `mod` is `proofs` in `Lib.antt`, and usually the file's own name elsewhere.
+2. `use Rattle.a.crate.needs as needs` brings in the generated goals. The `a` is the crate's name.
+3. `from std.Logic use inl, inr` imports the two sides of an "or".
+4. `pub max {𝓁} : needs.max-needs {𝓁}` declares the answer: public, named after the function, and typed by the needs record. `{𝓁}` is the universe level every answer passes on.
+5. `max = record { returns = ... }` fills in the one field.
+6. `λ known.` receives the facts. `known.if-x-y.branch` says which way the `if` went, as an "or" of the two cases.
+7. `elim ... [ inl way ↦ grind_qf | inr way ↦ grind_qf ]` handles each way, like a `match` with two arms. In each arm `way` holds that branch's facts, and `grind_qf` finishes. The guide describes it as a tactic that "searches for a proof using equalities and arithmetic".
+
+The same file has two shorter answers, for the methods `Tally::new` and `Tally::count`:
+
+```text
+pub impl-Tally-new {𝓁} : needs.impl-Tally-new-needs {𝓁}
+impl-Tally-new = record { returns = λ _. refl }
+
+pub impl-Tally-count {𝓁} : needs.impl-Tally-count-needs {𝓁}
+impl-Tally-count = record { returns = λ known. grind_qf }
+```
+
+From [tests/programs/separate/a/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/proofs/Lib.antt), lines 24 to 28.
+
+The first ignores its facts (that's what `λ _.` means) and answers with `refl`, AnTT's proof that a thing equals itself. It works when both sides of the goal come out the same once AnTT computes them. The second hands the goal to `grind_qf`, with the facts in `known` in reach.
+
+## What the build prints
+
+When a goal is still open, the build fails. The guide says it "prints each open goal along with what is known at that point in the code". The derivation README adds that it then prints "declarations to paste for the invariants and the first answer".
+
+When everything checks, there's little to see. The guide: "A passing build prints nothing about its proofs except for any axioms." The reference adds notes on unusual options, such as changed limits or a small stack.
+
+:::tip[Trust the exit status]
+The reference says the verified executable, `NAME.verdict`, and its copy in `bazel-bin/` are the last successful build's, and "can stay there after a build that fails". So go by Bazel's exit status, not by whether the files exist.
+:::
+
+While you work, `bazel run //PACKAGE:NAME.dev` rechecks only what changed, and `-- --only PREFIX` narrows it to some functions. The reference is clear that it "gives no verdict", so finish with a normal build.
+
+## Axioms
+
+An axiom is a fact assumed without proof, and by default proofs can't use any. If you need classical mathematics, the guide says you can allow two in the crate's Bazel rule: excluded middle (every proposition is either true or false) and choice.
+
+```python
+rattle_library(name = "shapes", axioms = ["Prim.Axiom.lem", "Prim.Axiom.ac"])
+```
+
+From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), section "Axioms".
+
+What the docs say about this option:
+
+- `lem` is only for propositions, and `ac` only for sets.
+- Every crate that depends on this one has to list the same axioms, and so does its `rattle_test`.
+- Verifying a program prints each axiom's name and type, and writes the list to `NAME.verdict.axioms`.
+- A crate can't declare its own axioms. It can use ones that an AnTT library declares, through a `rattle_logic`.
+
+:::caution[An axiom is a promise you take on]
+The threat model says "We expect AnTT to be consistent with those two, but this has not been proven." The detailed threat model is blunter about the general case: "a false axiom proves any contract". Calling a foreign function works the same way, since its contract becomes an axiom. Read the printed list of axioms before you trust a verdict.
+:::
+
+## Recap
+
+- The compiler handles memory and leaves named goals, such as `returns`, `overflow_add-sum` and `CALLEE-requires`.
+- A function's goals form a generated needs record, and a proof is a value of it named after the function.
+- Each field is a function of `known`, the facts at that point, named after the steps of your code.
+- A passing build prints only its axioms and unusual notes. Go by the exit status.
+- Axioms are off by default; `lem` and `ac` can be listed in the Bazel rule, and every crate above must list them too.
+
+Next up: [Rattle Tactics & Holes](/tactics/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "What is the type of a proof that answers all of max's goals?",
+			options: ["needs.max-needs, a record with one field per goal", "The return type of max, u8", "A Bazel rule"],
+			answerIndex: 0,
+		},
+		{
+			question: "In the max proof, what does known.if-x-y.branch hold?",
+			options: ["The value of x", "The list of axioms", "Which way the if went"],
+			answerIndex: 2,
+		},
+		{
+			question: "What does a passing build print about its proofs?",
+			options: ["Every goal and its proof", "Nothing, except any axioms (and notes on unusual options)", "A count of the tactics used"],
+			answerIndex: 1,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle, Proofs](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the official short tour of goals, the max proof and axioms
+- [Derivations README](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): every goal name, every entry of `known`, and the ways to answer a goal
+- [Rattle reference, Proofs and Axioms](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the boilerplate lines, the verdict files and the rules for axioms
+- [Crate a's proofs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/proofs/Lib.antt): the full file that the max proof comes from
+- [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): what axioms do to what you can trust

@@ -1,0 +1,218 @@
+---
+title: Rattle Tactics & Holes
+description: "What grind_qf, omega and the default tactic do in Rattle proofs, how a ? hole shows you an open goal, and how prove! states a fact once for later goals."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+You won't write every step of a proof yourself. Tactics search for proofs, a default tactic can try every goal in a crate, and holes let you ask the checker what's left. This page covers those tools, plus `prove!`, which states a fact once in your code so that later goals can use it.
+
+## A tactic is a term
+
+AnTT has no separate scripting language for proofs. The primer: "A tactic is a name that `Prim` exports, and its call is a term. There is no language of proof scripts."
+
+So a tactic goes wherever a proof would go. In the `max` proof from [Rattle Proofs](/proofs/), each arm of the `elim` is just `grind_qf`. The tactic either finds a proof or is refused with an error.
+
+These are the tactics you'll meet most in Rattle proof files, described as the primer does:
+
+| Tactic | What it does |
+|---|---|
+| `grind_qf` | Proves the goal "from facts alone": the hypotheses in reach, their fields and any terms you list. It decides equations, constructors, cases and linear arithmetic on natural numbers together, and doesn't search for lemmas to apply. |
+| `omega` | Proves an order or an equation between natural numbers by linear arithmetic, from the hypotheses. |
+| `grind` | Joins arithmetic, equations, case splits and a list of lemmas in one search. |
+
+A list after the name gives a tactic extra facts or lemmas, as in `grind (lemma, h)`. `only` before the list keeps out everything else in scope, as in `omega only (smaller, within)` from the `vec/app` proofs.
+
+Why does `λ known. grind_qf` work with no list? Because `known` is a hypothesis in reach, and `grind_qf` uses the fields of what's in reach.
+
+## The default tactic
+
+You can ask Rattle to try a tactic on every goal you haven't answered yourself. It's one line in `proofs/Lib.antt`. For the `impl_trait/cards` test crate, apart from its copyright header, this line is the whole file:
+
+```text
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+```
+
+From [tests/programs/impl_trait/cards/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/impl_trait/cards/proofs/Lib.antt).
+
+It reads as an import that is passed on: take `auto` from core's lemmas, and export it from this crate's proofs under the name `default_tactic`. The derivation README describes what then happens:
+
+- "No tactic runs unless `proofs/` asks for one." Without this line, every goal needs an answer you wrote.
+- `default_tactic` is a `ruleset`, which is a named list of lemmas. The tactic calls `grind_qf`, then `grind` with that set.
+- `auto` has lemmas on signed integers, lengths and the bounds of `&`, `|` and `^`. `with_powers`, beside `auto`, adds lemmas on powers of two, which `1 << bits` needs.
+- `m-default_tactic` covers only the functions whose names start with `m`, and the longest match wins.
+- Your own answers come first. The default tactic only gets the goals that nothing else answered.
+
+You can also add your own lemmas to the set. The `keyed/channel` crate proves a lemma called `pushed` in its own `proofs/Queue.antt`, then adds it:
+
+```text
+pub mod Queue
+from Rattle.channel.crate.proofs.Queue use pushed
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub ruleset default_tactic = (auto, pushed)
+```
+
+From [tests/programs/keyed/channel/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/keyed/channel/proofs/Lib.antt), lines 4 to 8.
+
+:::caution[What the default tactic won't do]
+The derivation README lists three things: "A tactic doesn't find a loop's invariant, unfold an `unfoldable` spec or prove an impl's law." You write loop invariants yourself (see [Rattle Loop Invariants](/loops/)). For an `unfoldable` spec, add a lemma with its equation to the set, or write an answer with the line `unfolding NAME`.
+:::
+
+## When a goal is left over
+
+If the default tactic leaves a goal that's true, answer that one goal yourself and let the tactic keep the rest. The README suggests giving the tactic what it was missing, as in `grind only (auto, known.requires)`.
+
+The `assembly` test crate does this. Its `proofs/Lib.antt` sets the default tactic and then answers a few goals by hand. One of them is for this function:
+
+```rust
+/// Eight elements go through a vector, and three through the loop after it.
+#[total]
+fn sums() -> [u32; 11]
+    ensures { specs.at result 10 ≡ 25 }
+{
+    let mut to = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    add_scaled(&mut to, &[5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5], 3);
+    to
+}
+```
+
+From [tests/programs/assembly/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/src/main.rt), lines 20 to 28.
+
+```text
+pub sums-returns {𝓁} : needs.sums-returns-goal {𝓁}
+sums-returns known = known.add_scaled.ensures.value 10 omega
+```
+
+From [tests/programs/assembly/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/proofs/Lib.antt), lines 28 and 29.
+
+`add_scaled` is an `asm fn`, which the guide describes as machine code "verified against its contract". Here you only need that contract. The answer's name is the function plus the goal. It takes the fact from the call to `add_scaled`, whose `ensures` is `specs.IsScaledSum`, the "for every index" statement from [Rattle AnTT Basics](/antt-basics/). That fact is a function, so applying it to `10`, with `omega` proving the index is in range, gives the fact about element 10.
+
+## Holes: asking what's left
+
+When you don't know how to finish a proof, leave a hole. The reference: "Write `?` for a part that is missing, and the build prints what it needs."
+
+Some details from the reference and the primer:
+
+- `?name` is a labeled hole, so you can tell several apart.
+- `{! e !}` is a probe: a hole with a guess `e` inside. You get the goal, and the error also says whether `e` fits. If nothing is said beyond the goal, the primer says `e` fits and you can delete the braces.
+- `_` is not a hole. It asks AnTT to fill in the term itself, and you only hear about it if it can't.
+- In a crate, run `bazel run //PACKAGE:NAME.dev` while you work. The reference says it "stands for the primer's `antt check --allow-holes`". AnTT's own `info`, `type` and `nf` commands only work on an AnTT project of your own.
+
+A finished build can't contain holes. The threat model says "Proofs can't contain holes or add their own axioms", and that's part of why it says you can trust a program without reading its proofs.
+
+Rattle's docs don't show a printed goal, but AnTT's primer has a practice file with holes in it. This is its third hole, a probe:
+
+```text
+  abbrev unit_right₃ : {u : A} → IsUnit ◌⊓◌ u → (a : A) → a ⊓ u ≡ a
+  unit_right₃ {u} hu a = sym (sym (𝓜.comm a u ∙ {! hu u !}))
+```
+
+From [antt/docs/primer/src/Holes.antt](https://github.com/anthropics/rattle/blob/main/antt/docs/primer/src/Holes.antt), lines 18 and 19.
+
+The primer shows what a check prints for it:
+
+```text
+src/Holes.antt:19:49: goal ? in `unit_right₃`
+    A : Type ℓ
+    ◌⊓◌ : A → A → A
+    𝓜 : IsMeet A ◌⊓◌
+    u : A
+    hu : IsUnit ◌⊓◌ u
+    a : A
+  ⊢ u ⊓ a ≡ a
+```
+
+From [antt/docs/primer.md](https://github.com/anthropics/rattle/blob/main/antt/docs/primer.md), section 2.3. The primer's copy has one more line, which says why `hu u` doesn't fit.
+
+You don't need to know what `IsMeet` means to read this. The first line says where the hole is. The lines above `⊢` are the context, one variable per line with its type. The line after `⊢` is what you have to prove there. In a Rattle proof the facts arrive inside `known`, and the derivation README says the build prints each open goal "with what it knows".
+
+:::tip[Name things by their stable names]
+A hole may print a numbered type for the facts. The derivation README warns that "the numbered one that a hole prints can change", and says to use `needs.f-at-GOAL` in a lemma instead, as in `needs.solve-at-write_number-requires`.
+:::
+
+## State a fact once with `prove!`
+
+Sometimes several goals need the same fact. The guide's answer is to state it once in the function's body with `prove!`:
+
+```rust
+let (left, right) = (a / 2, b / 2);
+prove! { left + right < 256 };
+left + right
+```
+
+From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md), section "Proofs".
+
+This adds a goal named `prove`, and later goals can use the fact as `known.prove`. The guide says it "never runs and isn't part of the function's contract". The test programs' README is plainer still: "A `prove!` is only a hint, and is in no statement." So if a fact has to hold for callers, put it in the contract.
+
+Here is a real use, from the `macros` test program:
+
+```rust
+fn double_of_next(value: u8) -> u8
+    requires { value < 100 }
+    ensures { result ≡ 2 * value + 2 }
+{
+    check!(value < 120);
+    let_double!(twice = value + 1);
+    prove! { twice ≡ 2 * value + 2 };
+    twice
+}
+```
+
+From [tests/programs/macros/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/src/main.rt), lines 39 to 47.
+
+```text
+pub double_of_next {𝓁} : double_of_next-needs {𝓁}
+double_of_next = record {
+  check!abort-then-not-value-lt120-ends = λ known. omega;
+  check!abort-then-not-value-lt120-allowed = λ known. omega;
+  let_double!overflow_add-twice = λ known. omega;
+  let_double!overflow_add-twice-2 = λ known. omega;
+  prove = λ known. omega;
+  returns = λ known. omega;
+}
+```
+
+From [tests/programs/macros/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/macros/proofs/Lib.antt), lines 10 to 18.
+
+`check!` and `let_double!` are macros defined at the top of that file. The derivation README explains the odd names: a step inside a macro's call begins with that macro's name, as in `check!overflow_add-sum`. The `prove` field is the claim from `prove!`, and every goal here falls to `omega`.
+
+## Recap
+
+- A tactic is a term, so it stands wherever a proof would. `grind_qf`, `omega` and `grind` are the common ones.
+- One line in `proofs/Lib.antt` sets a default tactic, which tries every goal you didn't answer. It calls `grind_qf`, then `grind` with its set.
+- The default tactic doesn't find loop invariants, unfold `unfoldable` specs or prove impl laws.
+- `?` and `{! e !}` make the build print the open goal and its context. A finished build has no holes.
+- `prove!` adds a goal named `prove` that later goals use as `known.prove`. It's a hint, not part of the contract.
+
+Next up: [Rattle Loop Invariants](/loops/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "What does the default tactic run on each goal that you did not answer?",
+			options: ["omega, then refl", "Nothing until you list each goal", "grind_qf, then grind with its ruleset"],
+			answerIndex: 2,
+		},
+		{
+			question: "What happens to a fact stated with prove! in a function body?",
+			options: ["It becomes a goal named prove that later goals can use", "It becomes part of the function's contract", "It is checked at run time"],
+			answerIndex: 0,
+		},
+		{
+			question: "Which of these is a probe, a hole with a guess inside?",
+			options: ["_", "{! e !}", "?name"],
+			answerIndex: 1,
+		},
+	]}
+/>
+
+## Read more
+
+- [Derivations README, Answers](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): the default tactic, rulesets and how goals are answered
+- [The primer's tactics notes](https://github.com/anthropics/rattle/blob/main/antt/docs/primer-tactics.md): every tactic in detail, including what `grind_qf` and `grind` try before they refuse
+- [The primer's notes on goals](https://github.com/anthropics/rattle/blob/main/antt/docs/primer-goals.md): holes, probes and how to read a printed goal
+- [The primer's practice file](https://github.com/anthropics/rattle/blob/main/antt/docs/primer/src/Holes.antt): a bare hole, a named hole and a probe, unfinished on purpose
+- [Rattle reference, Proofs](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): holes in a crate, `prove!` and the `.dev` target

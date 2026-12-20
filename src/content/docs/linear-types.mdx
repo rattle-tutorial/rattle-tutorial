@@ -1,0 +1,272 @@
+---
+title: Rattle Linear Types & Drop
+description: "Why Rattle values must be used up by default, what derive(Drop) and Copy change, how a pattern consumes a value, and how destructors run."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+In Rust you can let almost any value fall out of scope, and the compiler cleans it up for you. Rattle starts from the other end. A type you declare is **linear** unless you say otherwise: each value has to be used up exactly once, and just forgetting about it is a compile error. This page covers the three kinds of types, how to get Rust's usual behavior back, and how to use up a value on purpose.
+
+## Three kinds of types
+
+The guide sorts types by "what happens when a value goes out of scope":
+
+| Kind | How a type gets it | At the end of a scope |
+|---|---|---|
+| Linear | The default | An error. The value has to be consumed exactly once. |
+| `Drop` | `#[derive(Drop)]` or an `impl Drop` | The compiler drops it, running your destructor if you wrote one. |
+| `Copy` | An impl of `Copy` | Nothing to do. It can be duplicated with a plain byte copy, and it has no destructor. |
+
+The guide calls `Drop` types **affine**, "like most Rust types": a value is used at most once, and it may also be thrown away. Linear is stricter. The value must be used, and only once.
+
+Why would you want that? Because some values stand for something that mustn't get lost. In the `dekker` test program, a `Ticket` is "One thread's right to try once." In `counter`, a `Share` records how much one thread has added to a counter. Both are linear, so the proof can count on each one being spent exactly once. The standard library guards these values too. Its README says `leak`, `Box::into_raw` and `MaybeUninit`'s `new` and `write` "ask for `Drop`, so that nobody loses a linear value by mistake."
+
+Type parameters are linear by default as well. Generic code that drops a `T` needs a `T: Drop` bound.
+
+## A linear value in a container
+
+This whole program is about one linear ticket:
+
+```rust
+//! A container has a destructor if its items do, and an explicit one for when they are linear.
+
+use core::mem;
+
+struct Ring<T> {
+    items: Vec<T>,
+}
+
+/// The newest item goes first.
+impl<T: Drop> Drop for Ring<T> {
+    fn drop(&mut self) {
+        self.items.pop();
+    }
+}
+
+impl<T> Ring<T> {
+    fn destroy_empty(mut self)
+        requires { length self.items ≡ 0 }
+    {
+        let items = mem::replace(&mut self.items, Vec::new());
+        unsafe { mem::forget_linear(self) };
+        items.destroy_empty();
+    }
+}
+
+struct Ticket(u8);
+
+fn main() -> u8 {
+    let mut ring = Ring { items: Vec::new() };
+    ring.items.push(Ticket(7));
+    let Ticket(number) = ring.items.remove(0);
+    ring.destroy_empty();
+    number
+}
+```
+
+From [tests/programs/linear/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/linear/src/main.rt).
+
+- `struct Ticket(u8);` has no derive, so it's linear.
+- `ring.items.push(Ticket(7))` moves the ticket into a `Vec`. The vector now holds it.
+- `let Ticket(number) = ring.items.remove(0);` takes it back out and consumes it with a pattern. The pattern names the only field, so the ticket is used up and `number`, a plain `u8`, is what's left.
+- `impl<T: Drop> Drop for Ring<T>` gives the ring a destructor only when its items can be dropped. The file's opening comment sums it up: "A container has a destructor if its items do, and an explicit one for when they are linear."
+- A `Ring<Ticket>` has no destructor, so `main` ends it by hand with `destroy_empty`. That method requires the vector to be empty, swaps it out with `mem::replace`, then calls the unsafe `mem::forget_linear` on the hollow ring. The reference describes this exact move: "To consume a container of linear items, take its parts and call the unsafe `mem::forget_linear`."
+- Finally `items.destroy_empty()` ends the empty `Vec`.
+
+The program's `BUILD.bazel` expects exit status 7, the ticket's number.
+
+## What the compiler says when you lose one
+
+The repo keeps a file that tries four ways of making a linear value vanish:
+
+```rust
+struct Linear(u8);
+
+fn boxed(it: Linear) { let _ = Box::leak(Box::new(it)); }
+fn raw(it: Linear) { let _ = Box::into_raw(Box::new(it)); }
+fn listed(all: Vec<Linear>) { let _ = all.leak(); }
+fn parts(all: Vec<Linear>) { let _ = all.into_parts(); }
+
+fn main() {}
+```
+
+From [tests/programs/linear/leaks.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/linear/leaks.rt).
+
+The repo's expected compiler errors for it, from [leaks.stderr](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/linear/leaks.stderr):
+
+```text
+error: `Linear` doesn't implement `Drop`
+ --> leaks.rt:6:32
+  |
+6 | fn boxed(it: Linear) { let _ = Box::leak(Box::new(it)); }
+  |                                ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `Linear` doesn't implement `Drop`
+ --> leaks.rt:7:30
+  |
+7 | fn raw(it: Linear) { let _ = Box::into_raw(Box::new(it)); }
+  |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `Linear` doesn't implement `Drop`
+ --> leaks.rt:8:43
+  |
+8 | fn listed(all: Vec<Linear>) { let _ = all.leak(); }
+  |                                           ^^^^
+
+error: this needs an `unsafe` block
+ --> leaks.rt:9:38
+  |
+9 | fn parts(all: Vec<Linear>) { let _ = all.into_parts(); }
+  |                                      ^^^^^^^^^^^^^^^^
+
+found 4 errors
+```
+
+The first three calls would let a `Linear` disappear without being used, so they ask for `Drop` and are refused. The fourth, `into_parts`, needs an `unsafe` block.
+
+Linearity isn't a promise against leaks, though. The guide notes that "safe code can still leave a value in a static or an `Rc` cycle", and the reference adds a `Slot` to that list.
+
+## Getting drop back with a derive
+
+For most of your own types you'll want Rust's usual behavior, and the guide says deriving `Drop` gives you exactly that. Here's a recursive tree from the `separate` test:
+
+```rust
+#[derive(Drop)]
+#[total]
+enum Tree {
+    Leaf(u8),
+    Node(Box<Pair<Tree>>),
+}
+```
+
+From [tests/programs/separate/c/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/src/main.rt).
+
+A recursive type needs one more thing if its drop has to be total, meaning it never panics and always ends. The reference says the derived drop is total "only if you mark the type `#[total]`, or its crate, and give its size in `proofs/Invariants.antt`". This crate does both:
+
+```text
+abbrev pub size : Tree → ℕ
+size (leaf _) = 0
+size (node left right) = size left + size right + 1
+
+abbrev pub Tree-impl-Drop-drop-size : Tree → ℕ
+Tree-impl-Drop-drop-size = size
+```
+
+From [tests/programs/separate/c/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/proofs/Invariants.antt).
+
+`size` counts the `node`s in a tree, so each drop of a child works on something smaller. That's how the proof knows that dropping a whole tree ends.
+
+Two more details from the reference. A derived `Drop` asks for `Drop` on each type parameter, "even one that is only in a `PhantomData`". And `#[derive_where(Drop)]` derives it without those bounds.
+
+## Consuming a value with a pattern
+
+When a type is linear, you end a value's life by taking it apart. "You can consume a linear value with a pattern that names all of its fields," the guide says. Here are two methods from the `counter` test:
+
+```rust
+    #[total]
+    pub fn total(self, left: Part<Brand>, right: Part<Brand>) -> u32
+        requires { (left.name ≡ 0) × (right.name ≡ 1) }
+        ensures { result ≡ left.count + right.count }
+    {
+        let Part(_) = left;
+        let Part(_) = right;
+        let Tally { count, brand: _ } = self;
+        count
+    }
+```
+
+From [tests/programs/counter/src/counters.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/src/counters.rt).
+
+- `let Part(_) = left;` names the one field of a `Part`, so the linear `Part` is used up. The `requires` says the two parts have the names 0 and 1, and you can skip it here.
+- `let Tally { count, brand: _ } = self;` takes the tally apart. `count` is kept and returned, and the `_` field is dropped. In the reference's words, "its `_` fields are dropped when the value would have gone out of scope."
+
+A `match` works the same way, with one catch: it uses up a linear enum only if every arm takes its linear fields, even an arm that panics. The reference suggests writing `Some(_rest) => unreachable!()` for that arm. Also, a `for` loop drops its iterator, so take linear items out with `while let`.
+
+## Writing a destructor
+
+To add a destructor, implement `fn drop(&mut self)`. In the `owner` test program, each `Polygon` counts its own drop:
+
+```rust
+struct Polygon<'a> {
+    sides: u8,
+    drops: &'a AtomicU32,
+}
+
+impl Shape for Polygon<'_> {
+    fn sides(&self) -> u8 {
+        self.sides
+    }
+}
+
+impl Drop for Polygon<'_> {
+    fn drop(&mut self) {
+        self.drops.fetch_add(1, Ordering::AcqRel);
+    }
+}
+```
+
+From [tests/programs/owner/app/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/owner/app/src/main.rt).
+
+- `Polygon` holds a reference to a shared counter, and `drop` adds one to it.
+- Only the compiler calls `drop`. After it runs, the compiler drops each field. That's why, as the guide puts it, "a type with a linear field can't implement `Drop`": the field would be dropped too.
+- Nothing can move a field out of a type that has a destructor. The reference suggests `mem::take`, an `Option` or `ManuallyDrop` instead.
+
+The program's `main` returns its result only if the counter reads exactly 1 at the end, so a missing or doubled drop would change the exit status.
+
+A destructor can also have no body. Then it only drops the fields:
+
+```rust
+/// With no spec, its drop may do anything.
+pub struct Noisy;
+
+impl Drop for Noisy {
+    fn drop(&mut self);
+}
+```
+
+From [tests/programs/allowing/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/allowing/src/main.rt).
+
+The reference says to use `fn drop(&mut self);` in place of the derive "when a drop needs its own bounds or contract." The comment above shows the flip side: with no spec, callers can't assume anything about what this drop does.
+
+:::note[Destructors and panics]
+A panic in Rattle doesn't unwind, so no destructor runs on the way out. If something has to be cleaned up, make sure it happens on the normal path.
+:::
+
+## Recap
+
+- Types are linear by default: a value must be used up exactly once, and dropping it silently is a compile error.
+- `#[derive(Drop)]` gives you Rust's behavior. `Copy` types can be duplicated and have no destructor.
+- A pattern that names every field consumes a value. Its `_` fields are dropped.
+- A destructor is `fn drop(&mut self)`. A type with a linear field can't have one.
+
+Next up: [Rattle Panics](/panics/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "What happens if a linear value goes out of scope without being used up?",
+			options: ["The compiler drops it", "Nothing happens", "It is a compile error"],
+			answerIndex: 2,
+		},
+		{
+			question: "Which bound does generic code need before it can drop a value of type T?",
+			options: ["T: Drop", "T: Copy", "T: Send"],
+			answerIndex: 0,
+		},
+		{
+			question: "Why can a type with a linear field not implement Drop?",
+			options: ["Drop types cannot have fields", "The compiler drops every field after the destructor runs", "Destructors must be total"],
+			answerIndex: 1,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the section "Types are linear unless they implement Drop"
+- [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the rules for `match`, `for`, derived drops and destructors
+- [The linear test program](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/linear/src/main.rt): a container of linear items, ended by hand
+- [The std README](https://github.com/anthropics/rattle/blob/main/rattle/library/std/README.md): which library functions ask for `Drop`
+- [The contract reference](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): what a derived drop promises about ending and panicking

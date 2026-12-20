@@ -1,0 +1,263 @@
+---
+title: Rattle Specs
+description: "How a Rattle crate's specs/ folder works: contract vocabulary written in AnTT with abbrev, data types, records and pattern matching, from real programs."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+A clause can't call your Rattle functions. So when a contract needs a word like "larger" or "the largest leaf", that word has to be defined somewhere else. Each crate keeps those definitions in a `specs/` folder, written in AnTT. This page reads real spec files from four test programs, from a two-line function up to records and recursive data types.
+
+## What specs/ is for
+
+The guide calls `specs` "the crate's own AnTT library, from its `specs/` folder", and gives the reason it exists: "Clauses can't call Rattle functions, so this is where you define the vocabulary for your contracts."
+
+Specs also matter to anyone reading your crate. The reference says: "To learn what a crate promises, read its contracts and `specs/`, and whatever they import from `lemmas/`." You can skip `proofs/`, because AnTT checks them for you. So the specs are part of the promise, and the proofs are not. That's a good reason to keep specs short and plain.
+
+## A first spec: larger
+
+This is the whole spec file of crate `a` in the `separate` program, without its copyright lines. From [tests/programs/separate/a/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/specs/Lib.antt):
+
+```text
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+abbrev pub larger : ℕ → ℕ → ℕ
+larger x y = cond (ltb x y) y x
+```
+
+- **The imports.** A spec file brings in each name it uses. The reference says that while a clause gets the prelude's names, "a file of `specs/` imports what it uses". `ℕ` comes from `Prim.Native.Nat`, the same `ℕ` that clauses see.
+- **The signature.** `larger : ℕ → ℕ → ℕ` takes two natural numbers and returns one.
+- **The definition.** `ltb x y` asks whether `x` is less than `y`, and `cond` picks between two values. The guide reads the line as `if x < y { y } else { x }`.
+- **`abbrev`.** The guide says it "lets proofs see through the name to its definition". Without it, an AnTT definition is shut: the primer says "a definition's clauses are shut to everything" unless a proof asks to unfold them.
+- **`pub`.** It can be used outside this file, which is what lets a clause write `specs.larger`.
+
+A clause writes `specs.name` for anything `specs/Lib.antt` exports. Anything else needs an import, as [Rattle Contract Notation](/contract-notation/) shows.
+
+## Borrowing another crate's specs
+
+Crate `b` builds on `a`. Its spec file starts by passing `larger` along. From [tests/programs/separate/b/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/b/specs/Lib.antt):
+
+```text
+pub from Rattle.a.specs use larger
+from std.Logic use ◌⊎◌
+
+abbrev pub Both {ℓ} : {T : Type 0} → T × T → (T → Type ℓ) → Type ℓ
+Both pair P = P pair.0 × P pair.1
+
+abbrev pub Either {ℓ} : {T : Type 0} → T × T → (T → Type ℓ) → Type ℓ
+Either pair P = P pair.0 ⊎ P pair.1
+```
+
+The first line imports `larger` from crate `a`'s specs and, because of `pub`, exports it again. So `b`'s clauses can write `specs.larger` too.
+
+`Both` and `Either` take a pair and a property `P`. `Both` says each half has the property, and `Either` says at least one does. `T → Type ℓ` is the type of a property: a function from a value to a statement about it. The braces hold arguments you don't pass by hand. `{T : Type 0}` is an implicit type that AnTT works out, and `{ℓ}` is a universe level, a detail of AnTT that the primer covers. `b` uses these in clauses such as `total_if { specs.Both self (T-Drop.drop-total_if this-call) }`, on the drop of its `Pair`.
+
+## A data type and a recursive spec
+
+Crate `c` needs a tree. It declares one in its specs. From [tests/programs/separate/c/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/specs/Lib.antt):
+
+```text
+from Prim.Native.Nat use ℕ
+from Rattle.b.specs use larger
+
+pub data Tree : Type 0 where
+  leaf : ℕ → Tree
+  node : (left right : Tree) → Tree
+
+abbrev pub largest_leaf : Tree → ℕ
+largest_leaf (leaf x) = x
+largest_leaf (node left right) = larger (largest_leaf left) (largest_leaf right)
+```
+
+`data` is AnTT's version of an `enum`. A `Tree` is either a `leaf` holding a number, or a `node` with two subtrees. `largest_leaf` is defined by two clauses, one per constructor, much like a `match`. The second clause calls itself on the two subtrees. The primer says "recursion is structural": each call must be on a part of the clause's own pattern, so the calls can't go on forever.
+
+Now the Rattle side. From [tests/programs/separate/c/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/src/main.rt):
+
+```rust
+impl Model for Tree {
+    ghost Value = { specs.Tree };
+    ghost Leaf = { specs.leaf };
+    ghost Node = { λ pair. specs.node pair.0 pair.1 };
+}
+
+impl Score for Tree {
+    ghost value = { specs.largest_leaf };
+
+    #[total]
+    fn score(&self) -> u8 {
+        match self {
+            Tree::Leaf(x) => *x,
+            Tree::Node(pair) => pair.score(),
+        }
+    }
+}
+```
+
+The `Model` impl tells contracts to see a Rattle `Tree` as the spec's `Tree`, variant by variant. The `Score` impl says a tree's score is its `largest_leaf`. [Rattle Invariants & Models](/invariants-and-models/) explains `Model` and ghost members properly. The payoff is in `main`, further down [tests/programs/separate/c/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/src/main.rt):
+
+```rust
+#[total]
+fn main() -> u8
+    ensures { result ≡ 42 }
+{
+    let tree = node(node(Tree::Leaf(7), Tree::Leaf(41)), Tree::Leaf(9));
+    tree.score() + b::baseline()
+}
+```
+
+The largest leaf is 41, and `b::baseline()` promises `result ≡ 1`, so the sum is 42. The test's `BUILD.bazel` expects exit status 42. The proof includes a small lemma called `scores` that works out `largest_leaf` for this tree, using only the spec.
+
+## Pattern matching on lists
+
+The `inputs/echo` program prints each of its arguments on a line. Its spec says exactly what text that is. From [tests/programs/inputs/echo/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/inputs/echo/specs/Lib.antt):
+
+```text
+abbrev pub lines : List (List ℕ) → List ℕ
+lines [] = []
+lines (first ∷ rest) = first ++ (10 ∷ lines rest)
+
+-- The first argument is the program's path.
+abbrev pub echoed : List (List ℕ) → List ℕ
+echoed given = lines (drop 1 given)
+```
+
+`lines` takes a list of byte strings. An empty list gives no text. Otherwise the result is the first string, then the byte 10, then the lines of the rest. `echoed` drops the first argument, since the comment says it's the program's path. Here's the code it describes, from [tests/programs/inputs/echo/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/inputs/echo/src/main.rt):
+
+```rust
+fn lines(mut arguments: Args) -> Vec<u8>
+    ensures { result ≡ specs.lines arguments }
+{
+    let mut text = Vec::new();
+    while let Some(argument) = arguments.next_bytes() {
+        text.extend_from_slice(argument);
+        text.push(b'\n');
+    }
+    text
+}
+```
+
+The code pushes `b'\n'` after each argument, and the spec adds 10 after each one. Since `specs.lines` takes a `List (List ℕ)`, that's how this clause sees `arguments`: a list of arguments, each a list of bytes. The program's test passes three arguments. From [tests/programs/inputs/echo/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/inputs/echo/BUILD.bazel):
+
+```python
+program_test(
+    name = "echo",
+    arguments = [
+        "one",
+        "",
+        "two words",
+    ],
+    interpret = False,
+    output = "output.txt",
+    deps = ["//library/std"],
+)
+```
+
+The repo's expected output, from [tests/programs/inputs/echo/output.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/inputs/echo/output.txt), is:
+
+Output:
+
+```text
+one
+
+two words
+```
+
+The empty argument becomes an empty line, just as `lines` says it should.
+
+## Records and specs in several files
+
+A bigger crate splits its specs into files. The `counter` program keeps them in `specs/Counters.antt` and lists what it exports in `Lib.antt`. From [tests/programs/counter/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/specs/Lib.antt):
+
+```text
+pub mod Counters
+pub from Rattle.counter.specs.Counters use
+    AreNewShares, AreUnused, counted, Contribution, IsShareOf, Names, adding, atomic_definition,
+    contribution_of, max_share, names_of, part_definition, share_definition, tally_definition
+pub from Rattle.std.specs use MayLock
+pub from Rattle.std.specs.Concurrency.Thread use AtSomeLimit, child_call
+```
+
+`pub mod Counters` declares the file, and the `pub from` lines make its names available as `specs.adding` and so on. The reference explains why both are needed: "`pub mod File` doesn't let a clause write `specs.File.name`." Here are some of the definitions, from [tests/programs/counter/specs/Counters.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/specs/Counters.antt):
+
+```text
+pub record Contribution : Type 0 where
+  pub name : ℕ
+  pub count : ℕ
+
+abbrev pub Names : Type 0
+Names = ℕ × ℕ
+
+-- So that the sum fits a `u32`.
+abbrev pub max_share : ℕ
+max_share = 2147483647
+
+abbrev pub adding : ℕ → Contribution → Contribution
+adding n it = record it { count = it.count + n }
+
+abbrev pub IsShareOf : Names → Contribution → Type 0
+IsShareOf names it = (it.name ≡ names.0) ⊎ (it.name ≡ names.1)
+```
+
+- `record` declares a struct with named fields. `Contribution` is how much one thread has added to a counter, under a name.
+- `Names` is just a pair of numbers.
+- `max_share` is a constant, and its comment gives the reason for the value: two shares this size still fit in a `u32`.
+- `record it { count = it.count + n }` is `it` with one field replaced, much like Rust's struct update syntax.
+- `IsShareOf` returns `Type 0`, not `Bool`. It's a statement that a proof has to establish, built from `≡` and `⊎`.
+
+And a contract that uses them, from [tests/programs/counter/src/counters.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/src/counters.rt):
+
+```rust
+    #[total]
+    pub fn add_one(&mut self, share: Part<Brand>) -> Part<Brand>
+        requires { share.count < specs.max_share }
+        ensures { result ≡ specs.adding 1 share }
+    {
+        self.count += 1;
+        share
+    }
+```
+
+A `Part` is seen by contracts as a `Contribution`, so `share.count` reads its field. The contract says the share handed back has a count one higher.
+
+:::caution[Specs are trusted]
+The programs README lists "the specs that those clauses cite" among the things a verified program trusts. A proof shows the code matches the spec. It can't show the spec says what you meant. If a spec and the code it describes share the same mistake, every proof still goes through. Keep specs small enough to check by eye.
+:::
+
+## Recap
+
+- `specs/` holds the definitions that contracts use, written in AnTT, because clauses can't call Rattle functions.
+- A clause writes `specs.name` for what `specs/Lib.antt` exports. Other files need `pub mod` and `pub from` lines there.
+- Mark definitions `abbrev` so proofs can see through them.
+- Specs can define functions, `data` types, records and statements, and they can match on patterns and recurse.
+- Specs are part of what a crate promises, so read them, and keep them simple.
+
+Next up: [Rattle Invariants & Models](/invariants-and-models/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "Why does a crate keep definitions in a specs/ folder?",
+		options: ["Clauses cannot call Rattle functions, so they need definitions of their own", "Specs run faster than Rattle code", "Bazel cannot build Rattle files without them"],
+		answerIndex: 0,
+	},
+	{
+		question: "What does abbrev do on a spec definition?",
+		options: ["It makes the definition private", "It lets proofs see through the name to its definition", "It runs the definition when the program starts"],
+		answerIndex: 1,
+	},
+	{
+		question: "How does a clause name a definition that specs/Lib.antt exports?",
+		options: ["Rattle.specs::name", "With the name alone, no prefix", "specs.name"],
+		answerIndex: 2,
+	},
+]} />
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the crate layout, and the `larger` spec explained
+- [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the "A crate" section, with the rules for files and folders under `specs/`
+- [tests/programs/separate/c/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/specs/Lib.antt): a data type and a recursive spec, used across three crates
+- [tests/programs/counter/specs/Counters.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/specs/Counters.antt): records, constants and statements, plus the ownership specs that a proof by hand needs
+- [AnTT primer](https://github.com/anthropics/rattle/blob/main/antt/docs/primer.md): sections 4.4, 4.5 and 4.11 on records, `data`, pattern matching and `abbrev`

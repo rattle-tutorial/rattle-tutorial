@@ -1,0 +1,130 @@
+---
+title: Rattle Intro
+description: "What Rattle is, the three goals behind it, what a contract, a proof and a verdict mean, who the language suits, and where the project stands today."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+This page explains what Rattle is and the few words you'll meet on almost every later page: contract, goal, proof and verdict. It also tells you plainly what state the project is in, so you can decide how much of your time it deserves.
+
+## What Rattle is
+
+Rattle is a programming language in the Rust family. The README calls it "a Rust-like, dependently-typed language". If you've written Rust, most of it will look familiar. A value has one owner, who can lend it to many readers with `&` or to one writer with `&mut`. You get structs, enums, pattern matching, generics, traits, closures and `async`. The README's acknowledgments go further: Rattle's syntax, type system, MIR and standard library all follow Rust's.
+
+The difference is in what the compiler demands. In the guide's words, "Rattle asks for a proof wherever the type system can't show that code is safe." Once that machinery is there, you can use it to prove more than safety. You can prove that a function returns the right answer.
+
+Contracts and proofs are written in **AnTT**, a proof assistant that ships with Rattle. A proof assistant is a program that checks a proof step by step, much as a compiler checks types. The guide compares AnTT to Agda and Lean. You don't need to know either of those to follow this tutorial.
+
+The repository holds three projects side by side:
+
+| Folder | What it holds |
+|---|---|
+| `rattle/` | The language: its compiler, program logic, standard library and examples |
+| `antt/` | AnTT, the proof assistant that contracts and proofs are written in |
+| `x86-model/` | A formal model of x86 processors and Linux processes |
+
+## The three goals
+
+The README names three goals:
+
+- **Correctness.** Programs can be verified end to end, "all the way down to their executable's bytes running on the target processor". You get memory safety by default, and you can go further, up to full proofs that a large system does what it should. The README also says the language "clearly states its assumptions on its environment".
+- **Fast compilation.** The aim is debug builds 10 times faster than Rust's, and under 100 ms from an edit to a binary in incremental mode. Read these as targets: the README says Rattle "aims for" them.
+- **Fast binaries.** Rattle is meant to be as expressive as Rust and fit for low-level work: operating system kernels, drivers, language runtimes and distributed systems. It has its own verified optimizing backend, which the README calls "competitive with LLVM O3".
+
+## Contracts, goals, proofs and verdicts
+
+These four words carry most of the ideas in Rattle. Here they are in the order you'll meet them.
+
+A **contract** says what a function assumes and what it guarantees. `requires` is the assumption, which every caller has to prove. `ensures` is the guarantee, which holds when the function returns. Here is the example the README opens with, an accessor on a vector:
+
+```rust
+#[total]
+pub fn at(&self, index: usize) -> &T
+    requires { index < length self.now }
+    ensures { specs.IsAt self.now index result.now }
+{
+    unsafe { &*self.buffer.as_ptr().add(index) }
+}
+```
+
+From [README.md](https://github.com/anthropics/rattle/blob/main/README.md), lines 29 to 35.
+
+Look at what's missing: there's no bounds check. The body reads straight from memory. That's allowed because of the `requires` line, which says the index is smaller than the vector's length. Every verified caller has to prove that, or its build fails. The guide is blunt about it: "Nothing checks it at run time." The proof replaces the check.
+
+A few names in the contract are new. `self.now` is the value that a `&` reference points to. `result` is the return value. `specs.IsAt` is a definition from the crate's own `specs/` folder. `#[total]` promises that the function doesn't panic and that it finishes.
+
+A **goal** is one fact the compiler needs proved. The README describes the process: the compiler "turns each function into proof obligations, discharges the routine ones from the borrow checker, and leaves the rest to a tactic or handwritten proof." A tactic is an automatic proof search that you call by name. For ordinary safe code, many goals never reach you.
+
+A **proof** is the AnTT text, in the crate's `proofs/` folder, that settles the goals left over. If a goal is still open, the build fails and prints what is known at that point, so you can see what's missing.
+
+A **verdict** is what a proved build of a whole program produces. When it passes, it usually prints nothing, except any axioms it relies on and notes on unusual options. The verified executable it writes is named `NAME.verdict`. What a verdict says depends on the contract of `main`. With no contract at all, it only says the program is safe. The README of the first example programs puts it this way: such a program "may panic, run forever or print anything."
+
+:::note[You read contracts, not proofs]
+The guide says that to learn what a crate promises, you read its contracts, its `specs/`, the definitions they import and its Bazel file, "since AnTT checks the proofs for you." Proofs can get long. You don't have to read them, because a machine has already checked every step.
+:::
+
+One more term: **MIR**, the compiler's intermediate representation, a simpler form of your program that the compiler works on. Proofs are about the MIR. The backend's theorem then carries them down to the executable, for programs without foreign code. The step from your source text to MIR, called the front end, is trusted rather than proved. The borrow checker, on the other hand, isn't trusted, since AnTT checks what it produces.
+
+## Who it's for
+
+Rattle suits you if you already know some Rust and you're curious what it takes to prove code correct. You don't have to start with proofs. The guide calls the Rust dialect "the easiest way to get started": put `#![dialect(Rust)]` at the top of a file and write ordinary Rust. The README says you then get memory safety proofs "often without manual proof effort".
+
+It also suits systems programmers who want strong guarantees from a small trusted base. The README says Rattle was built for "high-performance, general-purpose programs with strong correctness guarantees and a relatively small trusted codebase."
+
+Be ready for some hard parts. Code that uses raw pointers needs a handwritten proof, which the guide says is "much more work". So does some safe code, for now. You'll also be learning AnTT as you go.
+
+## Where the project stands
+
+Rattle's own documents are frank about its limits:
+
+- It's a **research preview**, "Not maintained and not accepting contributions."
+- It hasn't been security audited. The README says it "should not be used for deployment or verification of untrusted or malicious code."
+- It only supports x86-64 Linux, with no glibc.
+- The language and standard library are incomplete. Most of the library is proven safe but doesn't have functional contracts yet.
+- AnTT and Rattle both have known holes. The README asks you not to use either for production.
+- A verified program can still abort by running out of stack or heap.
+- The front end "silently miscompiles some programs", according to the threat model. Those programs can still be verified, because the proof describes the MIR the front end produced.
+
+:::caution[A guarantee is only as good as its base]
+Every guarantee in Rattle assumes that its trusted base is correct: AnTT, the front end, the models of x86 and Linux, the build. The threat model lists each part. Read it before you lean on a verdict for anything that matters.
+:::
+
+## Recap
+
+- Rattle looks and feels like Rust, but asks for a proof wherever the type system can't show code is safe.
+- A contract has a `requires` (the caller proves it) and an `ensures` (holds on return), written in AnTT.
+- The compiler splits each function into goals; proofs in `proofs/` settle the ones it can't.
+- A verdict is the result of a proved build of a program, and it means only what `main`'s contract says.
+- It's a research preview for x86-64 Linux, not security audited and not meant for production.
+
+Next up: [Rattle vs Rust](/rattle-vs-rust/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Who has to prove a function's requires clause?",
+			options: ["The function itself, at run time", "Every caller of the function", "Nobody, it is only a comment"],
+			answerIndex: 1,
+		},
+		{
+			question: "What does a verdict say about a program whose main has no contract?",
+			options: ["Only that the program is safe", "That it prints the right answer", "That it never panics"],
+			answerIndex: 0,
+		},
+		{
+			question: "Which part of the compiler is trusted rather than proved?",
+			options: ["The optimizing backend", "The borrow checker", "The front end, which lowers source to MIR"],
+			answerIndex: 2,
+		},
+	]}
+/>
+
+## Read more
+
+- [README.md](https://github.com/anthropics/rattle/blob/main/README.md): the goals, the demos and the security considerations
+- [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md): how contracts, the dialect and the verified backend fit together
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): crates, contracts and proofs in the official words
+- [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): what a verified build guarantees and what it trusts
+- [First programs](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/README.md): what a verdict means for a program with no contract

@@ -1,0 +1,202 @@
+---
+title: Rattle Cheat Sheet
+description: "Compact tables of Rattle syntax from the official docs: crate folders, attributes, contract clauses, notation, operators, proof files, build rules and commands."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+This is the page to keep open while you read Rattle code. Every row comes from the guide, the reference or one of the library READMEs, trimmed to one line. When a row isn't enough, the lesson linked under each table has the full story.
+
+## Crate folders
+
+| Path | What goes there |
+|---|---|
+| `src/` | The code and its contracts, in `.rt` files. Code with no contracts may use `.rs`. |
+| `specs/` | The definitions that contracts use, in AnTT |
+| `proofs/` | The proofs, in AnTT |
+| `lemmas/` | Proofs that other crates may import |
+| `BUILD.bazel` | A `rattle_library` or `rattle_binary` rule |
+
+The crate's root is `src/main.rt` or `src/lib.rt`, and its name comes from the rule. A minimal binary rule, from [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
+
+```python
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "program",
+    deps = ["@rattle//library/std"],
+)
+```
+
+More in [Rattle Project Layout](/project-layout/).
+
+## Marks and attributes
+
+| Written | Meaning |
+|---|---|
+| `#[total]` | Doesn't panic, and ends if no thread is starved. Does no IO. |
+| `#[never_panics]` | Doesn't panic. |
+| `#[unconfined]` | May exit and do any IO, such as `println!`. |
+| `#[partial]` | Opts a function out of the crate's `#![total]`. |
+| `#![total]`, `#![never_panics]` | Set the default for the whole crate. |
+| `#![total(derives)]` | Like `#![total]`, but leaves out each function whose body you or a macro write. |
+| `#![dialect(Rust)]` | Ordinary Rust in this module: overflow and bad indices panic, and no contracts are needed. |
+| `#![dialect(Rattle)]` | Back to plain Rattle in a submodule of a dialect module. |
+| `#![targets("x86_64-linux")]` | The crate supports only that target, so its goals needn't hold for a 32-bit `usize`. |
+| `#[derive(Drop)]` | The type may go out of scope and be dropped. |
+| `#[derive_where(Drop)]` | Derives `Drop` without asking it of every type parameter. |
+| `#[test]` | A test. It's proved like any function and runs in a process of its own. |
+| `#[dyn_form(X)]` | On a type `G`: `G<dyn Trait>` means `X<dyn Trait>`. |
+
+More in [Rattle Total & Never Panics](/total-and-panics/) and [Rattle Linear Types & Drop](/linear-types/).
+
+## Contract clauses
+
+Clauses come after the signature and any `where`, in any order.
+
+| Written | Meaning |
+|---|---|
+| No contract | No undefined behavior and no IO of its own, but it may panic or never return. |
+| `requires { P }` | Each verified caller proves `P`. Nothing checks it at run time. |
+| `ensures { Q }` | `Q` holds if the function returns. |
+| `ensures sum { .. }` | A named clause. A caller sees it as `.ensures.sum`. |
+| `ghost limit: { ℕ }` | A parameter that only clauses see. |
+| `total_if { .. }` | It ends if that holds. |
+| `panics_only_if { .. }` | If it panics, that holds. With `⊥`, it never does. |
+| `canceled { .. }` | On an `async fn`: holds if the future is dropped before it's ready. |
+| `requires io`, `ensures io`, `always io` | About system calls: those before the call, those once it returns, and after each call it makes. |
+| `requires*`, `ensures*` | Raw memory that it takes or gives back. These need a proof by hand. |
+| `spec { λ run. .. }` | The full form that the other clauses are shorthand for. |
+| `prove! { .. }` | In a body: a fact proved once, which later goals use as `known.prove`. Not part of the contract. |
+
+More in [Rattle Contracts](/contracts/).
+
+## Notation inside a clause
+
+| Written | Means |
+|---|---|
+| `≡` | equals |
+| `×` | and |
+| `⊎` | or |
+| `→` | implies |
+| `⊤`, `⊥` | always true, never true |
+| `ℕ` | a natural number, which is how a clause sees a `u8` or a `usize` |
+| `ℤ`, `<ℤ`, `+ℤ`, `pos 100` | signed integers and their own operators. Write -5 as `pos 0 -ℤ pos 5`. |
+| `f x y` | `f` applied to `x` and `y`, like `f(x, y)` |
+| `λ n. n` | a function, like the closure `\|n\| n` |
+| `result` | the return value, in an `ensures` |
+| `x.now` | what a `&` points to |
+| `x.old`, `x.new` | what a `&mut` points to at the call, and when the borrow ends |
+| `specs.name` | a definition exported by the crate's `specs/Lib.antt` |
+| `types.LIMIT` | the AnTT definition the compiler makes for your constant |
+| `this-call.lock_limit` | what a total call may wait for has to be below this |
+| `«data»` | a parameter whose name AnTT reserves |
+
+More in [Rattle Contract Notation](/contract-notation/).
+
+## Operators and what they owe
+
+| You write | You prove |
+|---|---|
+| `a + b`, `a - b`, `a * b`, `-a` | It doesn't overflow. |
+| `a / b`, `a % b` | `b` isn't zero, and the quotient doesn't overflow. |
+| `a << n`, `a >> n` | `n` isn't negative and is less than the bits in `a`. |
+| `a[i]` | `i` is in bounds. |
+| `&a[i..j]` | The range is in bounds, and on text it falls on character boundaries. |
+| `n as u8` | The number fits. |
+| Arithmetic on `f32` or `f64` | The result isn't NaN. |
+
+To wrap on purpose, use `wrapping_add` and the like. To allow NaN, use `std::num::MaybeNan<f64>`. More in [Rattle Operators](/operators/).
+
+## In proof files
+
+| Written | Meaning |
+|---|---|
+| `?` | A hole. The build prints what it needs there. |
+| `{! e !}` | A probe: a hole whose error also says whether `e` fits. |
+| `pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic` | In `proofs/Lib.antt`: try the default tactic on every goal you haven't answered. |
+| `grind_qf` | A tactic that searches for a proof using equalities and arithmetic. |
+| `elim x [ .. ]` | Like `match`, with one arm for each case. |
+| `loop-x = λ now. ..` | A loop invariant in `proofs/Invariants.antt`, named after the loop's variable. |
+| `loop-index-measure = λ now. ..` | A measure, a number that decreases on each turn, so the loop ends. |
+
+More in [Rattle Proofs](/proofs/), [Rattle Tactics & Holes](/tactics/) and [Rattle Loop Invariants](/loops/).
+
+## Rule attributes in BUILD.bazel
+
+| Attribute | Meaning |
+|---|---|
+| `deps`, `test_deps` | The crates it names, and those that only its tests name |
+| `o3` | A release build. The default is a dev build. |
+| `whole_program` | With `o3`, optimizes all the crates as one |
+| `proved = False` | Skips its proofs and its dependencies' proofs. No guarantees. |
+| `unproved` | Modules that its theorem leaves out |
+| `axioms` | The axioms its specs and proofs may use |
+| `const_eval = True` | Needed for `thread_local!`, or a constant or static that calls the library |
+| `stack_size` | The stack size in bytes, when `ulimit -s` is too large |
+| `fuel` | A dev build's budget for optimizing. With `fuel = 0`, a proved program inlines nothing. |
+| `table_space` | How much address space generic code's tables get (256 MiB by default) |
+| `needs_type_depth` | The type depth from which the crate's proof holds |
+
+## Commands
+
+The two commands that [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md) starts you with, run from the repo's `rattle` folder:
+
+```sh
+echo hello | bazel run //tests/programs/cat   # prove a program that copies its input, and run it
+bazel test //tests/runner/stack:stack_test    # run a crate's #[test] functions
+```
+
+| Command | What it does |
+|---|---|
+| `bazel run //PACKAGE:NAME.dev` | Rechecks only what changed. Gives no verdict. |
+| `bazel run //PACKAGE:NAME.dev -- --only PREFIX` | Narrows that check to some functions, picked by `PREFIX`. |
+| `NAME.tests.dev` | The same, for the crate's tests. |
+| `rattle build --unproved` | Builds with no proofs and no Bazel. No guarantees. |
+| `--incremental`, `--watch` | With `--unproved`: rebuild each time you press Enter, or whenever a file changes. |
+| `./bootstrap.sh` | Builds the compiler from source, in four to six hours. |
+| `./bootstrap.sh build/rattle` | Rebuilds it from your existing compiler, in about 45 minutes. |
+| `bazel test --define checked=off //...` | Tests, and the proofs of the logic, library and examples |
+| `bazel build @antt_src//:antt` | Builds the `antt` command. |
+| `bazel run //tools/format/cli:rattle_format -- FILE..` | Formats the files in place. |
+
+More in [Rattle Build Commands](/building/).
+
+## Recap
+
+- A crate keeps code in `src/`, definitions in `specs/` and proofs in `proofs/`, with one Bazel rule.
+- Marks such as `#[total]` and clauses such as `requires` and `ensures` make up a contract.
+- Clauses are AnTT: `≡` for equals, `×` for and, `x.old` and `x.new` for a `&mut`.
+- Every operator that can fail leaves a goal, and `.dev` builds help you iterate on them.
+
+Next up: [Rattle FAQ](/faq/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Which symbol means equals inside a clause?",
+			options: ["==", "≡", "×"],
+			answerIndex: 1,
+		},
+		{
+			question: "What does writing ? in a proof do?",
+			options: ["It marks a hole, and the build prints what is needed there", "It skips the whole proof", "It makes the goal optional"],
+			answerIndex: 0,
+		},
+		{
+			question: "Which rule attribute skips a crate's proofs?",
+			options: ["o3 = True", "const_eval = True", "proved = False"],
+			answerIndex: 2,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): where most of these rows come from
+- [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): every clause, rule attribute and limit in detail
+- [Reading a contract](https://github.com/anthropics/rattle/blob/main/rattle/library/core/README.md): the core README's notation tables
+- [The contract reference](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): the clauses beyond the common ones, and the prelude
+- [Getting started](https://github.com/anthropics/rattle/blob/main/rattle/README.md): requirements, build and test commands

@@ -1,0 +1,147 @@
+---
+title: Rattle Build Commands
+description: "The ways to build Rattle code: bazel build, run and test, incremental checking with .dev, and rattle build --unproved, with what each one guarantees."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+There are several ways to build Rattle code, and they don't all promise the same thing. A full Bazel build proves the whole crate, and for a program it gives you a verified executable. The faster options check less, or nothing. This page covers each command and says exactly what you can rely on afterwards, so you never mistake a quick build for a verified one.
+
+## A full build: bazel build, run and test
+
+The normal way to build a crate is `bazel build`, followed by a Bazel label for the target. The guide says that "Building a crate also verifies it, including its `#[test]` functions". The build fails unless every proof checks, apart from any modules its Bazel file lists as unproved.
+
+Here's a full example from the README of the verified compiler in `examples/exprc`. It builds the compiler, uses it to compile a tiny program, then runs the result:
+
+```sh
+bazel build //examples/exprc/cli
+echo '1 2 add 7 mul neg' | bazel-bin/examples/exprc/cli/cli > program
+chmod +x program && ./program  # prints -21
+```
+
+From [examples/exprc/README.md](https://github.com/anthropics/rattle/blob/main/rattle/examples/exprc/README.md), lines 6 to 8.
+
+Line one builds and proves the `cli` target. Line two runs the built compiler from `bazel-bin/`, the folder where Bazel puts its outputs. It reads an expression from its input and writes an executable to a file named `program`. Line three marks that file as executable and runs it. The README's comment says it prints `-21`.
+
+Two other Bazel commands build the same way, then do one more thing:
+
+- **`bazel run`** builds a target, then runs it. You met it on the get-started page: `echo hello | bazel run //tests/programs/cat`.
+- **`bazel test`** builds and runs a test target, such as a `rattle_test` rule. `bazel test //tests/runner/stack:stack_test` was the second command there.
+
+A rule with `o3 = True` makes an optimized release build. Without it you get a dev build.
+
+### What a passing build tells you
+
+A passing proved build is quiet. The reference says it "usually prints nothing". Its verdict prints any axioms, plus notes on unusual options such as changed limits or a small stack.
+
+The verified executable is `NAME.verdict`, and `bazel-bin/PACKAGE/NAME` is a copy of it. Here `PACKAGE` is the folder of the crate and `NAME` is the rule's name.
+
+:::caution[An old executable can outlive a failed build]
+Both of those files belong to the last build that succeeded. The reference warns that they "can stay there after a build that fails. So go by Bazel's exit status, and not by whether they exist."
+:::
+
+## Checking while you work: .dev
+
+A full build proves the whole crate again after every edit. On a large crate that gets slow while you're in the middle of writing proofs. For that stage, each crate also has a target named after it with `.dev` on the end.
+
+- `bazel run //PACKAGE:NAME.dev` rechecks only what changed.
+- Adding `-- --only PREFIX` narrows the check to the functions that `PREFIX` names, and those that they use.
+- `NAME.tests.dev` does the same for the crate's tests.
+
+The reference says `.dev` "stands for the primer's `antt check --allow-holes`". In AnTT, a **hole** is a `?` you write in place of a part of a proof you haven't finished. The primer calls `--allow-holes` "your working command". A definition with holes is accepted by its signature for now, so the code that uses it still gets checked, and the check prints what each hole needs.
+
+What `.dev` doesn't give you is a verdict. The guide is direct about it: "You still need a normal build to verify the whole program." So think of `.dev` as a draft check, and of `bazel build` as the one that counts.
+
+## Skipping proofs
+
+Sometimes you just want to run the code. There are two ways to skip proofs, and both give up every guarantee.
+
+**`proved = False` in a rule** skips that crate's proofs and its dependencies' proofs. A verified crate can't depend on it.
+
+**`rattle build --unproved`** is the compiler's own command line, without Bazel. The README calls it "the fastest way to iterate". Here's its example, which builds and runs the `bank` program from the first programs folder:
+
+```sh
+bazel build --output_groups=code //library/{core,os,access,heap,global,alloc,std}
+build/rattle build --unproved --crate-name bank --output build/bank \
+    --library-crates core,os,access,heap,global,alloc,std \
+    $(for c in core os access heap global alloc std; do echo $c=bazel-bin/library/$c/$c.rti; done) \
+    bank=tests/first_programs/bank/src/main.rt,core,std
+build/bank
+```
+
+From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md), lines 45 to 50.
+
+It looks long, but each line does one job:
+
+1. Bazel builds seven library crates. The braces are shell shorthand: `//library/{core,os}` expands to `//library/core` and `//library/os`.
+2. `build/rattle`, the compiler from the bootstrap, starts an unproved build of a crate named `bank`, with its executable going to `build/bank`.
+3. `--library-crates` lists the same seven library crates.
+4. The loop prints one argument per library crate, such as `core=bazel-bin/library/core/core.rti`. The backend's README explains the form: "A crate that is already built is named by its `.rti`."
+5. The last argument is the crate to compile: `bank`, its root file, and the crates it uses, `core` and `std`.
+6. Finally, `build/bank` runs the program.
+
+### Faster still: --incremental and --watch
+
+The guide says `rattle build --unproved` "supports `--incremental` and `--watch`". The reference explains both:
+
+- With **`--incremental`** the command keeps running, and builds again each time you press Enter, "redoing only what your edits reach."
+- With **`--watch`** it builds again whenever a file changes.
+
+Either way, it patches the executable it already made. The program behaves like a fresh build's, but its bytes differ. The README's goal for incremental mode is "less than 100ms from an edit to a binary".
+
+The reference lists two catches. A patched build needs a definition of each `extern "Rattle"` function, such as the allocator's, even if only unreached code calls it; leaving out unused crates can avoid that. And a session doesn't recheck an impl for `str` or `[T]` when only its trait changes, so restart it then.
+
+:::note[Why unproved safe code isn't safe]
+It's tempting to think safe code stays safe without proofs. It doesn't, here. The programs README says "The type checker has known holes. So with `proved = False`, safe code can crash." The same README adds that the known cases get no verdict, so a proved build doesn't let them through. That's why the README says of `rattle build --unproved` that "even safe code can corrupt memory."
+:::
+
+## What each one guarantees
+
+| Command | Checks proofs | Verdict | What you can rely on |
+|---|---|---|---|
+| `bazel build`, `bazel run` or `bazel test` of a proved crate | Yes, apart from modules the rule lists as unproved | Yes, for a program | The verified build's guarantees, given a correct trusted base |
+| `bazel run //PACKAGE:NAME.dev` | Only what changed, holes allowed | No | A working check while you write; finish with a full build |
+| A rule with `proved = False` | No | No | Nothing, even for safe code |
+| `rattle build --unproved`, with or without `--incremental` or `--watch` | No | No | Nothing, and even safe code can corrupt memory |
+
+The threat model spells out what that first row means. Every run of a verified executable has no undefined behavior, for any input and any thread schedule. It meets `main`'s contract, including never panicking if the contract says so. If `main` is total, it also terminates, provided no thread is starved and Linux answers the runtime's calls. It can still abort by running out of stack, heap or threads.
+
+## Recap
+
+- `bazel build`, `run` and `test` verify the crate, and a passing build usually prints nothing but its axioms and notes.
+- Go by Bazel's exit status, since `NAME.verdict` from an older build can still be on disk.
+- `bazel run //PACKAGE:NAME.dev` rechecks only what changed and allows holes, but gives no verdict.
+- `proved = False` and `rattle build --unproved` skip proofs and give up every guarantee.
+- `--incremental` rebuilds when you press Enter, and `--watch` rebuilds when a file changes.
+
+Next up: [Rattle Rust Dialect](/rust-dialect/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Which of these gives you a verdict?",
+			options: ["bazel run //PACKAGE:NAME.dev", "A passing bazel build of a proved crate", "rattle build --unproved --watch"],
+			answerIndex: 1,
+		},
+		{
+			question: "What does rattle build --unproved --incremental do when you press Enter?",
+			options: ["Builds again, redoing only what your edits reach", "Proves the functions you changed", "Stops and prints the open goals"],
+			answerIndex: 0,
+		},
+		{
+			question: "A build fails but bazel-bin still has an executable. What should you trust?",
+			options: ["The executable, since it exists", "The last line the build printed", "Bazel's exit status"],
+			answerIndex: 2,
+		},
+	]}
+/>
+
+## Read more
+
+- [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the section "A crate" covers `.dev`, verdicts, `proved = False` and `rattle build --unproved`
+- [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md): "Building without proofs" has the long command shown here
+- [The backend](https://github.com/anthropics/rattle/blob/main/rattle/compiler/backend/README.md): how unproved builds compile crate by crate, and what `.rti` files are
+- [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): what a verified build guarantees, and what it doesn't
+- [Running tests](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/README.md): how `bazel test` runs and proves `#[test]` functions

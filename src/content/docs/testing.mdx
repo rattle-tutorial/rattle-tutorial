@@ -1,0 +1,400 @@
+---
+title: Rattle Testing
+description: "How #[test] functions work in Rattle: running them with rattle_test, what makes a test pass or fail, and why every test is also proved by the build."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Rattle has `#[test]` functions that look just like Rust's. A test passes if it returns, and fails if it aborts, runs out of stack or never finishes. There's one big difference: the build proves your tests like any other function, so a test with undefined behavior fails the build before it ever runs. This page uses the test runner's own examples from `tests/runner`.
+
+## A first test crate
+
+A test is a function marked `#[test]`. Other items that only tests use get `#[cfg(test)]`, so they're left out of the normal build. Here's the `stack` crate's build file:
+
+[tests/runner/stack/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/BUILD.bazel)
+
+```python
+load("//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+exports_files(["report.txt"])
+
+rattle_library(
+    name = "stack",
+    deps = ["//library/std"],
+)
+
+rattle_test(
+    name = "stack_test",
+    size = "small",
+    crate = ":stack",
+)
+```
+
+`rattle_library` builds the crate. `rattle_test` points at it with `crate = ":stack"` and runs its tests one at a time. Each test runs in a process of its own, so a test that aborts or times out fails only itself. Rattle's README gives the command, run from the `rattle` folder:
+
+[rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md)
+
+```sh
+bazel test //tests/runner/stack:stack_test    # run a crate's #[test] functions
+```
+
+The crate's library file declares a test module and a small helper:
+
+[tests/runner/stack/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/src/lib.rt)
+
+```rust
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+use std::thread;
+
+#[cfg(test)]
+pub fn check(condition: bool) {
+    if !condition {
+        abort();
+    }
+}
+```
+
+`check` calls `abort()` when its condition is false, which ends the test's process and fails the test. The tests themselves are in their own file:
+
+[tests/runner/stack/src/tests.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/src/tests.rt)
+
+```rust
+use super::*;
+
+#[test]
+fn starts_empty() {
+    let stack: Stack<u8> = Stack::new();
+    check(stack.is_empty());
+}
+
+#[test]
+fn reads_private_fields() {
+    let stack = Stack::of(3u8).push(4);
+    match &stack.top {
+        Some(node) => check(node.value == 4),
+        None => abort(),
+    }
+}
+
+mod nested {
+    use crate::{Stack, Weigh, check};
+
+    #[test]
+    fn calls_both_impls_through_dyn() {
+        let (stack, number) = (Stack::of(true), 5u8);
+        let (of_test, of_library): (&dyn Weigh, &dyn Weigh) = (&stack, &number);
+        check(of_test.weigh() == 1 && of_library.weigh() == 10);
+    }
+}
+```
+
+`tests` is a child module of the library, so it can see the library's private items. That's how `reads_private_fields` gets at the private field `stack.top`. Tests can sit in nested modules too, as `calls_both_impls_through_dyn` does.
+
+`lib.rt` has one more test, `joins_threads`, written right in the library file. So the crate has four. The runner's expected report for this crate, from [tests/runner/stack/report.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/report.txt), is:
+
+Output:
+
+```text
+ok      stack::joins_threads
+ok      stack::tests::starts_empty
+ok      stack::tests::reads_private_fields
+ok      stack::tests::nested::calls_both_impls_through_dyn
+4 passed, 0 failed
+```
+
+Each line names the test by its full module path.
+
+## Every way a test can end
+
+The `endings` crate has one test for each way a test can finish:
+
+[tests/runner/endings/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/endings/src/main.rt)
+
+```rust
+#[cfg(test)]
+mod tests {
+    use std::{io, thread};
+
+    fn descend(depth: u64) -> u64 {
+        descend(depth.wrapping_add(1)).wrapping_add(1)
+    }
+
+    #[test]
+    fn returns() {
+        if super::status() != 7 {
+            abort();
+        }
+    }
+
+    #[test]
+    fn aborts() {
+        abort();
+    }
+
+    #[test]
+    fn aborts_on_another_thread() {
+        thread::join(|| -> u8 { abort() }, || 0u8);
+    }
+
+    #[test]
+    fn overflows_the_stack() {
+        descend(0);
+    }
+
+    #[test]
+    fn never_ends() {
+        loop {}
+    }
+
+    #[test]
+    #[unconfined]
+    fn has_no_input() {
+        let mut buffer = [0u8; 8];
+        let Ok(0) = io::read(0, &mut buffer) else {
+            abort();
+        };
+    }
+}
+```
+
+The expected report, from [tests/runner/endings/report.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/endings/report.txt), is:
+
+Output:
+
+```text
+ok      endings::tests::returns
+FAILED  endings::tests::aborts: panicked
+FAILED  endings::tests::aborts_on_another_thread: panicked
+FAILED  endings::tests::overflows_the_stack: ran out of room
+FAILED  endings::tests::never_ends: timed out
+ok      endings::tests::has_no_input
+2 passed, 4 failed
+```
+
+An abort counts as a panic, even on another thread. Endless recursion shows up as "ran out of room", and an endless loop as "timed out". `has_no_input` reads standard input and expects it to be empty. It's marked `#[unconfined]`, which lets a function do any IO.
+
+## Expecting a panic, skipping a test, returning a result
+
+Three more features come straight from Rust. The `expectations` crate shows them, and its root is a `.rs` file, so it's in the [Rust dialect](/rust-dialect/):
+
+[tests/runner/expectations/src/lib.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/expectations/src/lib.rs)
+
+```rust
+#[test]
+fn succeeds() -> Result<(), std::num::ParseIntError> {
+    assert_eq!("7".parse::<u8>()?, 7);
+    Ok(())
+}
+
+#[test]
+fn fails() -> Result<(), u8> {
+    Err(3)
+}
+
+#[test]
+fn borrows<'a>() {
+    let _: &'a str = "text";
+}
+
+#[test]
+#[should_panic]
+fn returns() {}
+
+#[test]
+#[should_panic(expected = "is\n*")]
+fn has_message() {
+    panic!("it is\n* here");
+}
+
+#[test]
+#[should_panic = "a*c"]
+fn lacks_message() {
+    eprintln!("a worker panicked: a*c");
+    panic!("abc");
+}
+
+#[test]
+#[should_panic = "lib.rs"]
+fn location_is_no_message() {
+    panic!();
+}
+
+#[test]
+#[ignore = "it never ends"]
+fn endless() {
+    loop {}
+}
+```
+
+The file has a few more tests after these. Its expected report, from [tests/runner/expectations/report.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/expectations/report.txt), is:
+
+Output:
+
+```text
+ok      expectations::succeeds
+FAILED  expectations::fails: returned an error
+ok      expectations::borrows
+FAILED  expectations::returns: didn't panic
+ok      expectations::has_message
+FAILED  expectations::lacks_message: panicked without the expected message
+FAILED  expectations::location_is_no_message: panicked without the expected message
+ignored expectations::endless
+ok      expectations::blames_its_caller
+ok      expectations::blames_a_method
+ok      expectations::blames_an_operator
+ok      expectations::four
+ok      expectations::five
+8 passed, 4 failed
+```
+
+| Attribute or shape | Rule | Seen in |
+|---|---|---|
+| A result type | Fails on an `Err`, or on a `u8` other than 0 | `succeeds` passes, `fails` fails |
+| `#[should_panic]` | Passes only if the test panics, on any thread | `returns` fails because it doesn't panic |
+| `#[should_panic(expected = "text")]` | The panic's message has to contain the text | `has_message` passes |
+| | Text printed elsewhere doesn't count | `lacks_message` prints `a*c` but panics with `abc` |
+| | The panic's location isn't its message | `location_is_no_message` fails |
+| `#[ignore]` | Compiled and proved, but not run | `endless` |
+
+## Tests are proved
+
+"Tests and their helpers are proved like any function, by every build of a proved crate," says the runner's README. A test with undefined behavior, or with an `ensures` that's false, fails the build. A test is still allowed to panic, so a false `assert!` normally shows up only when the test runs.
+
+Unless the test promises not to panic. Look at `halves`:
+
+[tests/runner/halves/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/halves/src/lib.rt)
+
+```rust
+#[total]
+pub fn half(even: u8) -> u8
+    requires { even % 2 ≡ 0 }
+    ensures { result + result ≡ even }
+{
+    even / 2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::half;
+
+    #[total]
+    fn double(number: u8) -> u8
+        requires { number < 128 }
+        ensures { result ≡ number + number }
+    {
+        number + number
+    }
+
+    /// It is proved to pass.
+    #[test]
+    #[total]
+    fn undoes_doubling() {
+        let mut number = 0;
+        while number < 128 {
+            assert!(half(double(number)) == number);
+            number += 1;
+        }
+    }
+
+    #[test]
+    fn keeps_zero() -> u8
+        ensures { result ≡ 0 }
+    {
+        half(0)
+    }
+
+    #[test]
+    fn halves_a_boxed_number() {
+        let boxed = Box::new(half(8));
+        assert_eq!(*boxed, 4);
+    }
+}
+```
+
+`undoes_doubling` is `#[total]`: it must finish and must not panic. A failing `assert!` would panic, so the build has to prove that the assertion holds for every `number` from 0 to 127. That's what the comment "It is proved to pass" means. A normal test checks the cases it runs. This one is checked for all of them before it runs at all.
+
+The proof needs to know two things about the loop: a fact that stays true each time round (an **invariant**), and a number that shrinks each time round so the loop must end (a **measure**). Tests keep theirs in a file of their own:
+
+[tests/runner/halves/proofs/Invariants/ForTests.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/halves/proofs/Invariants/ForTests.antt)
+
+```text
+from RattleGenerated.Prelude use ThisTarget
+mod ForTests ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.halves.crate.given use tests-undoes_doubling-given
+
+abbrev pub tests-undoes_doubling {𝓁} : tests-undoes_doubling-given {𝓁, _}
+tests-undoes_doubling = record {
+  loop-number = λ now. now.number ≤ 128;
+  loop-number-measure = λ now. 128 - now.number;
+}
+```
+
+The invariant is `now.number ≤ 128`, and the measure is `128 - now.number`, which drops by one on every pass. `keeps_zero` shows another shape: a test with a result can carry an `ensures`, which sees the exit status, as `main`'s does.
+
+Anything written in AnTT only for tests goes in its own file:
+
+| For the crate | For its tests |
+|---|---|
+| `specs/Lib.antt` | `specs/ForTests.antt`, which a clause calls `ForTests` |
+| `proofs/Lib.antt` | `proofs/ForTests.antt`, but a default tactic stays in `Lib.antt` |
+| `Invariants.antt` or `Impls.antt` | `Invariants/ForTests.antt` or `Impls/ForTests.antt` |
+
+## Tests don't ship
+
+An ordinary build reads the crate with its tests erased and doesn't read any `ForTests.antt`. So editing a test can't change what the crate ships, or what its contracts mean. When you build with tests, the same steps build a second library that includes them.
+
+:::caution[Unproved tests]
+You can leave a module of tests unproved by naming it in the crate's `unproved_tests`. Its `rattle_test` then has to say `proved = False`. The README warns that such a test "can pass with undefined behavior, so run it in a sandbox."
+:::
+
+## Limits to know
+
+- Outside an unconfined crate, `panic!` and the assertions have no message. So `should_panic`'s `expected` can't match one there, and a failed `assert_eq!` shows no place or values. `expectations` can match messages because its `.rs` root makes the crate unconfined.
+- Calling a function whose contract is about IO takes `io` clauses on the test as well, as in the `headers` crate.
+- A test in the crate's root can't be called `main`.
+- Tests run on the default allocator, even if the crate has a `#[global_allocator]`.
+
+## Recap
+
+- A `#[test]` function passes if it returns. Each test runs in its own process, one at a time, under `rattle_test`.
+- Abort, stack overflow and timeouts each fail a test, and the report says which.
+- `#[should_panic]`, `expected`, `#[ignore]` and tests that return a `Result` or a `u8` work as in Rust.
+- Every build of a proved crate proves its tests. A `#[total]` test can't panic, so its `assert!` is proved to hold.
+- Tests are erased from an ordinary build, so they never change what the crate ships.
+
+Next up: [Rattle Contracts](/contracts/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "When does a plain #[test] function pass?",
+			options: ["When it returns", "When it prints ok", "When it has an ensures clause"],
+			answerIndex: 0,
+		},
+		{
+			question: "Why can the build prove that undoes_doubling passes before running it?",
+			options: ["Because it has no assert", "Because the runner skips loops", "Because it is total, so a failing assert, which would panic, has to be ruled out"],
+			answerIndex: 2,
+		},
+		{
+			question: "What does #[ignore] do to a test?",
+			options: ["Deletes it from the build", "Compiles and proves it, but does not run it", "Runs it but hides the result"],
+			answerIndex: 1,
+		},
+	]}
+/>
+
+## Read more
+
+- [The test runner's README](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/README.md): every rule for tests, including those that do IO
+- [tests/runner/endings/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/endings/src/main.rt): one test for each way a test can end
+- [tests/runner/expectations/src/lib.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/expectations/src/lib.rs): `should_panic`, `ignore` and result types, with the rest of the file's tests
+- [tests/runner/halves/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/halves/src/lib.rt): tests with contracts, and one proved to pass
+- [tests/runner/headers/src/lib.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/headers/src/lib.rt): a test that calls a function with IO clauses

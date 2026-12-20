@@ -1,0 +1,203 @@
+---
+title: Rattle AnTT Basics
+description: "Learn to read AnTT, the proof language behind Rattle specs and proofs: imports, abbrev, natural numbers, lambdas, data types, records and elim."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Every contract in Rattle is a statement in AnTT, and every proof is AnTT code. You don't need to master the language, but you do need to read it, because the specs that say what a crate promises are AnTT files. This page covers the parts that show up in Rattle crates, using lines from real files.
+
+## What a proof assistant is
+
+A proof assistant is a program that checks proofs. You write a statement in a precise language, then a proof of it, and the tool checks every step. If a step doesn't follow, it refuses and says where. The guide calls AnTT "a proof assistant similar to Agda or Lean".
+
+If you know Rust's type checker, the core idea is familiar. In AnTT a statement is a type, and a proof is a value of that type. The primer puts it as "A proof is a term that you write." So `x ≡ y` is a type, and checking a proof is type checking.
+
+This means you don't have to read a proof to trust it. The guide says that to learn what a crate promises, you read its contracts, its `specs/`, what they import and its Bazel file, "since AnTT checks the proofs for you". Reading specs is the skill to build first.
+
+| Where in a crate | What the AnTT there does |
+|---|---|
+| Inside a clause, as in `ensures { result ≡ specs.larger x y }` | States a fact. It never runs. |
+| `specs/*.antt` | Defines the words your contracts use |
+| `proofs/*.antt` | Proves the goals the compiler leaves |
+| `proofs/Invariants.antt` | Gives loop invariants, measures and a call's ghost arguments |
+
+## Reading a definition
+
+This is the spec file of crate `a`, the crate that holds the guide's first example. It's short enough to read in one go:
+
+```text
+from Prim.Native.Nat use ℕ
+from native.Bool use ltb
+from std.Bool use cond
+
+abbrev pub larger : ℕ → ℕ → ℕ
+larger x y = cond (ltb x y) y x
+```
+
+From [tests/programs/separate/a/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/a/specs/Lib.antt).
+
+- `from Prim.Native.Nat use ℕ` is an import. `from M use a, b` brings in items, the way `use m::{a, b};` does in Rust. A line that starts with `use` brings in a whole module instead, and `as` renames it. Proof files say `use Rattle.a.crate.needs as needs`.
+- `ℕ` is the type of natural numbers: 0, 1, 2 and up. Contracts see a `u8` as a natural number, so you'll see `ℕ` often. Signed integers are `ℤ`, with their own operators such as `<ℤ`.
+- `abbrev pub larger : ℕ → ℕ → ℕ` is a signature. It names `larger` and gives its type: it takes two natural numbers and returns one. `pub` makes the name visible outside its module, since names are private by default.
+- `larger x y = cond (ltb x y) y x` is the definition. Functions are applied without parentheses or commas, so `larger x y` is like `larger(x, y)`. `cond c a b` is AnTT's if-then-else, and the guide reads this whole line as `if x < y { y } else { x }`.
+
+The `abbrev` mark matters more than it looks. The primer explains that a plain definition is "shut": other code can use the name but can't see what it stands for. An `abbrev` unfolds everywhere, so proofs and tactics can see through it. The reference says `larger` "is an `abbrev` so that proofs can compute with it", and every spec definition on this page is marked the same way.
+
+:::caution[Two kinds of ℕ]
+The primer's examples take `ℕ` from `std.Nat`. The reference warns that this `ℕ`, and the `length` of `std.List`, "don't fit a clause". In a Rattle crate, take `ℕ` from `Prim.Native.Nat` and `length` from `native.List`, as the real files do.
+:::
+
+## Rust words and their AnTT spellings
+
+These pairs come from the guide and the primer:
+
+| In Rust | In AnTT |
+|---|---|
+| `specs::larger(x, y)` | `specs.larger x y` |
+| `\|n\| n` | `λ n. n` |
+| `match` | `elim e [ p ↦ a \| q ↦ b ]`, or one clause per case |
+| `if c { a } else { b }` | `cond c a b` |
+| `S { f: a, g: b }` | `record { f = a; g = b }` |
+| `==`, `&&`, `\|\|`, "implies" | `≡`, `×`, `⊎`, `→` |
+| `// comment` | `-- comment` |
+
+## Data types and clauses
+
+Crate `c` in the same test folder defines a tree and a function over it:
+
+```text
+from Prim.Native.Nat use ℕ
+from Rattle.b.specs use larger
+
+pub data Tree : Type 0 where
+  leaf : ℕ → Tree
+  node : (left right : Tree) → Tree
+
+abbrev pub largest_leaf : Tree → ℕ
+largest_leaf (leaf x) = x
+largest_leaf (node left right) = larger (largest_leaf left) (largest_leaf right)
+```
+
+From [tests/programs/separate/c/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/specs/Lib.antt).
+
+- `from Rattle.b.specs use larger` imports from another crate's specs. The path has the shape `Rattle.CRATE.specs`.
+- `data Tree : Type 0 where` declares a type with constructors, much like a Rust enum. `Type 0` is where ordinary types such as `ℕ` live. Layout goes by indentation.
+- Each constructor has a type: `leaf` takes a number, and `node` takes two trees named `left` and `right`.
+- `largest_leaf` is defined by clauses, one for each shape, like the arms of a `match`. The primer says recursion is structural: each recursive call has to be on a part of the clause's own pattern, as `left` and `right` are here.
+
+## Records and lists
+
+The `vec/app` test program describes a tree node with a record:
+
+```text
+pub record Node : Type 0 where
+  pub value : ℕ
+  pub children : Forest
+
+abbrev pub forest : List Node → Forest
+forest [] = empty
+forest (node ∷ rest) = first node.value node.children (forest rest)
+
+abbrev pub node : (value : ℕ) (children : List Node) → Node
+node value children = record { value = value; children = forest children }
+```
+
+From [tests/programs/vec/app/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/app/specs/Lib.antt), lines 13 to 22.
+
+- A `record` type lists its fields, one per line. You read a field with a dot: `node.value`.
+- `record { value = value; children = forest children }` builds a value of the record. Fields are separated by `;`.
+- `[]` is the empty list, and `x ∷ rest` is a list whose first item is `x`. Contracts join lists with `++`, as in `self.new ≡ self.old ++ [ value ]`.
+- `[ a, b ]` is short for `a ∷ b ∷ []`. The spaces are required: the primer points out that `[a]` is one name.
+
+Tuples are records with numbered fields, read with `.0`, `.1` and so on. `record {}` is the record with no fields.
+
+## Lambdas, elim and "or"
+
+A lambda is `λ x. body`, where the dot ends the parameters. `λ n. n` is like `|n| n`. Proofs are full of `λ known. ...`, and `λ _. ...` ignores its argument.
+
+AnTT has no `match` keyword. A term is taken apart with `elim`, as in this example from the primer:
+
+```text
+pred : ℕ → ℕ
+pred = elim [ zero ↦ zero | suc n ↦ n ]
+```
+
+From [antt/docs/primer.md](https://github.com/anthropics/rattle/blob/main/antt/docs/primer.md), section 4.5.
+
+The cases sit in square brackets, separated by `|`, and `↦` maps a pattern to its result. `elim [ ... ]` on its own is a function. `elim t [ ... ]` takes apart one value `t`, which is the form Rattle proofs use.
+
+The `⊎` type means "or". A value of `A ⊎ B` is either `inl a`, the left side, or `inr b`, the right side, so using one means handling both. Crate `c` has a helper that does that by clauses:
+
+```text
+neither {𝓁} : {A : Type 𝓁} → A ⊎ A → A
+neither (inl it) = it
+neither (inr it) = it
+```
+
+From [tests/programs/separate/c/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/separate/c/proofs/Lib.antt), lines 23 to 25.
+
+`{A : Type 𝓁}` is an implicit argument: AnTT works it out at each use, so you usually don't write it. `{𝓁}` right after the name is a universe level, which every Rattle answer takes and passes along. The guide lists it under boilerplate. So is `⦃this_target : ThisTarget⦄` at the top of proof files, an instance argument that's there because, in the reference's words, "contracts take the target as a parameter".
+
+## Statements are types
+
+Here is a statement from the `assembly` test program's specs:
+
+```text
+abbrev pub IsScaledSum : (to from : List ℕ) (scale : ℕ) (sum : List ℕ) → Type 0
+IsScaledSum to from scale sum =
+    (i : ℕ) → i < length to → at sum i ≡ scaled_sum to from scale i
+```
+
+From [tests/programs/assembly/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/assembly/specs/Lib.antt), lines 18 to 20.
+
+It returns `Type 0`, so it builds a statement rather than a number. Read `(i : ℕ) → P` as "for every natural number `i`, P", and `A → B` as "if A, then B". So: for every index `i` below the length of `to`, item `i` of `sum` equals the scaled sum at `i`.
+
+A proof of this statement is a function. It takes an `i` and a proof that `i < length to`, and returns a proof of the equation. In the same way, a proof of `A × B` is a pair of proofs. `⊤` is the statement that's always true, and `⊥` the one that never is.
+
+## Spelling rules that catch beginners
+
+- **Spaces around operators.** A name can hold almost any character, so `n+n` is one name. Write `n + n` and `x ≡ y`.
+- **Dashes join names.** `max-needs` and `count_above-given` are single names. Subtraction is written `a - b`, with spaces.
+- **Operator names use `◌`.** The `vec/app` spec file imports `+` with `from Prim.Native.Nat use ℕ, ◌+◌`. The `◌` marks where each operand goes.
+- **Reserved words.** Words such as `data`, `record` and `elim` can't be names. The reference says a clause writes a parameter with such a name between marks, as `«data»`.
+
+## Recap
+
+- AnTT is the proof checker behind Rattle. A statement is a type, and a proof is a value of that type.
+- Specs are AnTT definitions, usually marked `abbrev pub` so that proofs can see through them.
+- `from M use a` imports items, functions are applied without parentheses, and `cond` is if-then-else.
+- `data` declares a type with constructors, `record` declares fields, and `elim` or clauses take values apart.
+- `≡`, `×`, `⊎` and `→` are equals, and, or and implies.
+
+Next up: [Rattle Proofs](/proofs/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "What does abbrev do on a definition such as larger?",
+			options: ["It lets proofs see through the name to its definition", "It makes the definition run faster", "It hides the definition from other files"],
+			answerIndex: 0,
+		},
+		{
+			question: "How is specs::larger(x, y) written in an AnTT clause?",
+			options: ["specs.larger(x, y)", "larger[x, y]", "specs.larger x y"],
+			answerIndex: 2,
+		},
+		{
+			question: "What is a proof of a statement of the form (i : ℕ) → P?",
+			options: ["A list of examples", "A function that takes an i and returns a proof of P", "A number"],
+			answerIndex: 1,
+		},
+	]}
+/>
+
+## Read more
+
+- [AnTT primer](https://github.com/anthropics/rattle/blob/main/antt/docs/primer.md): the language from the start, with a table of what AnTT has in place of Lean or Agda features
+- [The primer's language notes](https://github.com/anthropics/rattle/blob/main/antt/docs/primer-language.md): the fine print on names, records, `data`, `elim` and imports
+- [Rattle reference, imports](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): which `ℕ` and `length` a clause sees, and how paths to specs are written
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): where AnTT appears in contracts, specs and proofs
+- [Contract reference](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/statements/README.md): the prelude, the names every clause gets

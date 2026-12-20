@@ -1,0 +1,194 @@
+---
+title: Rattle Panics
+description: "What a panic does in Rattle: no unwinding, no destructors, death by SIGILL, which panics print a message, and why a stack overflow ends in SIGTRAP."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+A panic in Rattle is short and final. There's no unwinding and nothing to catch: the process stops. That makes a panic easy to reason about, and it's also why the marks that rule panics out, `#[total]` and `#[never_panics]`, are worth the effort. This page shows what a panic looks like from outside the program, what gets printed, and how to prove that a panic can't happen.
+
+## A panic ends the process
+
+From the guide: "There is no unwinding, so a panic kills the process with `SIGILL` without running any destructors."
+
+Unwinding is what Rust does on a panic by default: it walks back up the call stack, running destructors on the way, and `catch_unwind` can stop it. Rattle has none of that. `SIGILL` is the Linux signal for an illegal instruction, and it ends the process on the spot.
+
+A few things follow from that, all from the std README:
+
+- "A panic aborts, so `catch_unwind` never gives an `Err`, and every type is `UnwindSafe`."
+- `lock` and `join` return no `Result`, "since a panic aborts". So you don't write `.unwrap()` after them.
+- Printed text can be lost. An abort such as a bad index's "loses an unfinished line", so a line you printed without its newline may never appear.
+
+## Watching one happen
+
+The `reports` test program does nothing but panic:
+
+```rust
+//! It claims to make no system call, and its panic still prints.
+
+fn main() -> u8
+    ensures { result ≡ 7 }
+{
+    core::panicking::abort("there is no seven")
+}
+```
+
+From [tests/programs/reports/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/reports/src/main.rt).
+
+- `main` claims `ensures { result ≡ 7 }`. An `ensures` only has to hold if the function returns, and this one never does.
+- It has no `io` clause, so by the programs README it claims to make no system call at all. The panic still prints. The README's one-line summary of this test is "A panic prints, under a claim of no IO." The threat model details explain why that's allowed: when `main` may panic, its claim "leaves that write out".
+- `core::panicking::abort` is the function that prints a panic's text. The core README says that text is "cut at 1,024 bytes".
+
+The test's `BUILD.bazel` makes three builds of it (`reports`, `reports.o3` and `reports.baseline`) and runs each one with this script:
+
+```sh
+# Each build prints its panic's text, and only to standard error.
+for program; do
+  text=$("$program" 2>&1 > /dev/null)
+  [ $? = 132 ] && [ "$text" = "panicked: there is no seven" ] || exit 1
+done
+```
+
+From [tests/programs/reports/check.sh](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/reports/check.sh).
+
+The script throws away standard output and keeps standard error. Then it checks two things: the exit status is 132, and the text is exactly `panicked: there is no seven`. A shell reports a process killed by a signal as 128 plus the signal's number, and `SIGILL` is signal 4 on Linux, so 132 is the panic.
+
+## Proving that a panic can't happen
+
+The same panicking code can be linked into a program and proved unreachable:
+
+```rust
+//! It links the same code, and is proved not to reach it.
+
+#[total]
+fn main() -> u8
+    ensures { result ≡ 7 }
+{
+    Some(7).unwrap()
+}
+```
+
+From [tests/programs/reports/never/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/reports/never/src/main.rt).
+
+`#[total]` means the function doesn't panic and always ends. `unwrap` can panic in general, but here the proof knows the value is `Some(7)`, so the panic path is never taken. The test expects exit status 7.
+
+You have several ways to say how much panicking a function may do. The reference lists them:
+
+| Written | Meaning |
+|---|---|
+| `#[never_panics]` | It doesn't panic. It may still run forever. |
+| `#[total]` | It doesn't panic, and it ends. |
+| `panics_only_if { n ≡ 0 }` | If it panics, then `n` was 0. |
+| `panics_only_if { ⊥ }` | It never panics. `⊥` is a statement that is never true. |
+| `#![never_panics]`, `#![total]` | The same marks as a default for a whole crate. |
+
+## What gets printed
+
+Whether a panic prints anything depends on where it comes from and on the crate. A crate is **unconfined** when its root is a `.rs` file, or has `#![dialect(Rust)]` and a `main` with no clause. The reference adds that putting `#[unconfined]` on `main` "doesn't make a crate one."
+
+| What happened | What you see on standard error | How it ends |
+|---|---|---|
+| Most panics inside the library | A message | `SIGILL` |
+| `panic!` or `assert!` in an unconfined crate | A message, with its location | `SIGILL` |
+| `panic!` or `assert!` in any other crate | Generally nothing | `SIGILL` |
+| `expect`, or a `Result`'s `unwrap` | A message, showing the value only in an unconfined crate | `SIGILL` |
+| A stack overflow | Nothing | `SIGTRAP` |
+
+The core README explains why `unwrap` doesn't need `Debug` outside such a crate: the panic's text "shows no values".
+
+## Panics in the Rust dialect
+
+In the dialect, overflow and bad indices panic instead of needing proofs. The first programs README says six of its programs "end in a panic", and `matrix_product` is one of them. Its `transpose` has a bug:
+
+```rust
+    fn transpose(&self) -> Self {
+        let mut result = Self::zeros(self.rows, self.cols);
+        for (i, row) in self.cells.iter().enumerate() {
+            for (j, &value) in row.iter().enumerate() {
+                result.cells[j][i] = value;
+            }
+        }
+        result
+    }
+```
+
+From [tests/first_programs/matrix_product/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/matrix_product/src/main.rt).
+
+`Self::zeros(self.rows, self.cols)` builds the result with the old shape. A 2 by 3 matrix turned on its side needs 3 rows, but this result only has 2, so `result.cells[j][i]` reaches for a row that isn't there. `main` calls it at the very end:
+
+```rust
+    let wide = Matrix::from_rows(vec![vec![1, 2, 3], vec![4, 5, 6]]);
+    show("Square times wide", &square.multiply(&wide)?);
+    match wide.multiply(&square) {
+        Ok(product) => show("Wide times square", &product),
+        Err(message) => println!("Cannot multiply: {message}"),
+    }
+
+    show("Wide transposed", &wide.transpose());
+    Ok(())
+```
+
+From the same [main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/matrix_product/src/main.rt), lines 76 to 84.
+
+The repo's expected output ends like this (the last four lines of [expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/matrix_product/expected.txt)):
+
+Output:
+
+```text
+Square times wide (2x3):
+     5     7     9
+     1     2     3
+Cannot multiply: 3 columns do not match 2 rows
+```
+
+The output stops there. "Wide transposed" never prints, and the program's `BUILD.bazel` expects the status `PANICKED`.
+
+## Stack overflow
+
+"A stack overflow prints nothing, and dies by `SIGTRAP`," says the reference. No contract can rule it out. The guide: "A contract never rules out running out of stack." The Rattle README adds that "the backend's theorem allows a stack overflow at any call."
+
+How deep is too deep? It depends on the build. The threat model details say: "At O3, some short programs overflow at a recursion depth of about 100, where a dev build goes far deeper, and one local array of 5 MB can overflow."
+
+:::caution[Total doesn't cover the stack]
+A program that overflows its stack right away still meets its contract, even a `#[total]` one. The threat model puts it plainly: "you still need to run it to know that it makes progress."
+:::
+
+## Recap
+
+- A panic aborts the process with `SIGILL`. Nothing unwinds and no destructor runs.
+- `catch_unwind` never returns an `Err`, and `lock` and `join` give their value directly.
+- `#[total]`, `#[never_panics]` and `panics_only_if` let a proof rule panics out.
+- `panic!` and `assert!` print only in an unconfined crate. Most library panics print a message.
+- A stack overflow prints nothing and ends with `SIGTRAP`, and no contract rules it out.
+
+Next up: [Rattle Generics & Sizes](/generics/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Which signal ends a Rattle process that panics?",
+			options: ["SIGTRAP", "SIGILL", "SIGSEGV"],
+			answerIndex: 1,
+		},
+		{
+			question: "What does catch_unwind give in Rattle?",
+			options: ["Never an Err, because a panic aborts", "An Err holding the message", "It is a compile error"],
+			answerIndex: 0,
+		},
+		{
+			question: "What does a stack overflow print?",
+			options: ["The function name", "A backtrace", "Nothing"],
+			answerIndex: 2,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the section "Panics abort"
+- [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): "A panic aborts", and what an unconfined crate is
+- [The std README](https://github.com/anthropics/rattle/blob/main/rattle/library/std/README.md): panic hooks, `catch_unwind` and buffered output
+- [The verified programs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/README.md): what `main`'s contract claims, including the `reports` test
+- [First programs](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/README.md): which of the ordinary programs end in a panic

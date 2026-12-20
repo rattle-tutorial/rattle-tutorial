@@ -1,0 +1,244 @@
+---
+title: Rattle IO Contracts
+description: "How Rattle states what a program does with its system calls, read clause by clause through the cat program's requires io, always io and ensures io."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Most contracts are about values. A program that reads and writes also needs to promise what it does with its system calls. Rattle has a second kind of contract for that, written about a log of those calls. This page reads one program, `cat`, clause by clause, as the reference suggests: "For a first proof about IO, start from `cat`'s". It's the densest lesson in this section, so take it slowly.
+
+## The program
+
+`cat` copies its input to its output. The doc comment adds the hard part: "The input may never end." From [tests/programs/cat/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/src/main.rt):
+
+```rust
+//! Copies its input to its output. The input may never end.
+
+#![never_panics]
+
+use std::io::{self, Errno};
+
+const INPUT: u32 = 0;
+const OUTPUT: u32 = 1;
+
+/// A write may take only some of the bytes.
+fn write_all(mut bytes: &[u8]) -> Result<(), Errno>
+    requires io { specs.Behind io.old bytes.now × (length bytes.now ≤ 4096) }
+    always io { specs.Own specs.Copying io.log }
+    ensures io { elim result [ Ok _ ↦ specs.Behind io.new [] | Err _ ↦ specs.HasFailed io.new ] }
+{
+    while bytes.len() > 0 {
+        let written = io::write(OUTPUT, bytes)?;
+        bytes = bytes.split_at(written).1;
+    }
+    Ok(())
+}
+
+fn copy() -> Result<(), Errno>
+    requires io { specs.Behind io.old [] }
+    always io { specs.Own specs.Copying io.log }
+    ensures io { elim result [ Ok _ ↦ specs.IsDone io.new | Err _ ↦ specs.HasFailed io.new ] }
+{
+    let mut buffer = [0; 4096];
+    loop {
+        let count = io::read(INPUT, &mut buffer)?;
+        if count == 0 {
+            return Ok(());
+        }
+        write_all(buffer.split_at(count).0)?;
+    }
+}
+
+#[never_panics]
+fn main() -> u8
+    always io { specs.Own specs.Copying io.log }
+    ensures io { specs.Exits result (specs.all_calls io.log) }
+{
+    match copy() {
+        Ok(()) => 0,
+        Err(_) => 1,
+    }
+}
+```
+
+Without the clauses, it's plain Rust. `copy` reads up to 4096 bytes at a time from descriptor 0 and stops when a read returns 0. `write_all` keeps writing until every byte is out, since "a write may take only some of the bytes." `main` exits with 0 on success and 1 on an error. The crate is `#![never_panics]`, but nothing is `#[total]`: the program does IO, and its input may never end.
+
+The Rattle README runs this program first, from [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md):
+
+```sh
+echo hello | bazel run //tests/programs/cat   # prove a program that copies its input, and run it
+```
+
+## A second contract, about a log
+
+The `std` README explains the idea underneath: the logic knows no system call by name, and "it logs each call whole". In `cat`'s clauses, `io.old` and `io.new` are lists of `Exchange`s, one per call, each with its request, what it received and its result. `io.log` is the log itself, and `main` turns it into such a list with `all_calls`. Here are the three clauses, as `core`'s README and the reference describe them.
+
+| Clause | What it talks about |
+|---|---|
+| `requires io` | The caller's own system calls so far, as `io.old`, when the function is called |
+| `ensures io` | The same calls once the function returns, as `io.new`. In `main` it's `io.log`, "which has every call." |
+| `always io` | `io.log`, and it "holds after each system call that the function makes" |
+
+`always io` is the new idea. An `ensures` only speaks when a function returns, and `cat` might never return. `always io` speaks after every call, so it still says something about a run that goes on forever.
+
+The contract reference adds that these clauses own the log, unlike a plain `requires` or `ensures`, and that "beside any of them, a missing one is `⊤`, though `main` has to write its `always io`."
+
+## The words in cat's specs
+
+The clauses use definitions from `cat`'s specs, in [tests/programs/cat/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/specs/Lib.antt):
+
+```text
+abbrev pub is_copying : Exchange → Bool
+is_copying call = is_transfer "read" 0 call || is_transfer "write" 1 call
+
+-- It has written all that it has read but `waiting`, and has done nothing else.
+abbrev pub Lags : List Exchange → (waiting : List ℕ) → Type 0
+Lags calls waiting =
+    (all is_copying calls ≡ true) × (bytes_out 1 calls ++ waiting ≡ bytes_in 0 calls)
+
+-- The output is a prefix of the input, and at most one buffer behind.
+abbrev pub Copying : List Exchange → Type 0
+Copying calls = (waiting : List ℕ) × Lags calls waiting × (length waiting ≤ 4096)
+
+abbrev pub has_succeeded : Exchange → Bool
+has_succeeded call = elim call.result [ pos _ ↦ true | negsuc _ ↦ false ]
+
+-- No call has failed either. After a failure, a read can give 0 before the input's end.
+abbrev pub Behind : List Exchange → (waiting : List ℕ) → Type 0
+Behind calls waiting = Lags calls waiting × (all has_succeeded calls ≡ true)
+
+abbrev pub EndsWith : List Exchange → (Exchange → Type 0) → Type 0
+EndsWith calls Holds =
+    (earlier : List Exchange) × (last : Exchange) × (earlier ++ [ last ] ≡ calls) × Holds last
+
+abbrev pub HasFailed : List Exchange → Type 0
+HasFailed calls =
+    EndsWith calls λ last. (is_copying last ≡ true) × (error : ℕ) × (last.result ≡ negsuc error)
+
+-- The input has ended, and the output is all of it.
+abbrev pub IsDone : List Exchange → Type 0
+IsDone calls =
+    EndsWith calls (λ last. (is_transfer "read" 0 last ≡ true) × (last.result ≡ pos 0))
+    × Behind calls []
+
+abbrev pub Exits : (status : ℕ) → List Exchange → Type 0
+Exits status calls = ((status ≡ 0) × IsDone calls) ⊎ ((status ≡ 1) × HasFailed calls)
+```
+
+The comments do most of the explaining.
+
+- **`is_copying`** accepts a call that transfers bytes by `"read"` on descriptor 0 or `"write"` on descriptor 1, the program's `INPUT` and `OUTPUT`.
+- **`Lags calls waiting`**: every call was one of those, and the bytes written, followed by `waiting`, are exactly the bytes read. So `waiting` is what's been read but not yet written.
+- **`Copying`**: there is some `waiting` for which `Lags` holds, at most 4096 bytes long. The form `(waiting : List ℕ) × ...` reads as "there is a `waiting` such that ...".
+- **`Behind`** is `Lags` plus "no call has failed". `has_succeeded` treats a `pos` result as success, and `HasFailed` reads a failure as `negsuc error`.
+- **`EndsWith calls Holds`**: the list has a last call, and `Holds` is true of it.
+- **`IsDone`**: the last call was a read of the input that gave 0, and nothing is waiting.
+- **`Exits status calls`**: status 0 and the copy is done, or status 1 and the last call failed.
+
+Note the comment on `Behind`: "After a failure, a read can give 0 before the input's end." That's why `IsDone` asks for `Behind` rather than `Lags` alone. A 0 from `read` means "end of input" only if nothing failed first.
+
+## Clause by clause
+
+**`write_all`**
+
+- `requires io { specs.Behind io.old bytes.now × (length bytes.now ≤ 4096) }`. When it's called, the calls so far have written everything they read except exactly `bytes`, with no failures, and `bytes` fits in one buffer.
+- `always io { specs.Own specs.Copying io.log }`. After each call it makes, the log still satisfies `Copying`. `core`'s README describes `Own` as the usual form "for a function that opens no file".
+- `ensures io`: on `Ok`, the calls are `Behind` by nothing, so it caught up. On `Err`, the last call failed.
+
+The programs README lists an edit to this program that must not prove: "Ignoring a short write". A loop that wrote once and returned `Ok` couldn't show `Behind io.new []` after a write that took only part of `bytes`.
+
+**`copy`** starts with `Behind io.old []`, nothing waiting and nothing failed. It has the same `always io`, and its `ensures io` gives `IsDone` on `Ok` and `HasFailed` on `Err`.
+
+**`main`**
+
+- `always io { specs.Own specs.Copying io.log }` covers a run with no end. After every call, the output so far is a prefix of the input, at most one buffer behind.
+- `ensures io { specs.Exits result (specs.all_calls io.log) }`. In `main`'s clauses, the contract reference says, "`result` is the exit status". So if the program exits, 0 means every byte was copied, and 1 means the last call failed.
+
+## What the claim promises, and what it doesn't
+
+`cat`'s `proofs/Guarantee.antt` spells out the final claim. From [tests/programs/cat/proofs/Guarantee.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/proofs/Guarantee.antt):
+
+```text
+its_claim {𝓁} : main-guarantee {𝓁} ≡ λ _. record {
+  always = AlwaysOfCalls specs.Copying;
+  ensures = EndsOfCalls specs.Copying λ status calls. Both {𝓁, _, _} (Unit {0}) (specs.Exits status calls);
+  may_panic = false;
+  total = none;
+  detaches = true;
+  limit = none;
+}
+```
+
+`always` is built from `Copying`, `ensures` from `Exits`, panics are ruled out, and there's no claim to end (`total = none`). The programs README is blunt about that last point: "Any system call may block, so a program that does IO has no such claim."
+
+It also lists what the claim leaves open.
+
+- `cat` isn't "proved to make progress, so a program that hangs meets their claims."
+- "`cat`'s input is what `read` returned." On a socket of records, the README warns, that may not be everything that was sent.
+- By its claim, `cat` "may go on after a failed call". The README adds that it doesn't.
+
+The same file, [tests/programs/cat/proofs/Guarantee.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/proofs/Guarantee.antt), proves one more thing, about the spec itself:
+
+```text
+abbrev empty_read : Exchange
+empty_read = record {
+  request = record { name = "read"; arguments = [ 0, 0 ]; sent = [] };
+  received = [ [] ];
+  result = pos 0;
+}
+
+is_no_transfer : is_transfer "read" 0 empty_read ≡ false
+is_no_transfer = refl
+
+-- A raw call can make one, and it gives 0 before the input has ended.
+cannot_stop_there : ¬ specs.IsDone [ empty_read ]
+cannot_stop_there (_, is_behind) = false≢true (is_behind.0).0
+```
+
+Here you can see a whole `Exchange`: a request with a name, arguments and bytes sent, what it received, and a result. The comment explains the danger: such a read gives 0 before the input has ended. `cannot_stop_there` proves the spec doesn't count that as "done", because the call isn't one of `is_copying`'s transfers. Checks like this are worth having on any spec that others will trust.
+
+:::note[Own and Kept]
+The programs README says `main`'s "`always io` should use `Own`, or `Kept` with a claim about every session", and that those two "don't belong in an `ensures io`." `cat` follows that rule. The `cp` program, which claims something about two files, uses `Kept`.
+:::
+
+:::tip[Testing a function with io clauses]
+The test runner's README says "only a function with `io` clauses can call one whose only contract is about IO." So such a test writes `requires io { [] ≡ io.old }` and `always io { ⊤ }`: nothing did IO before it, and it may do any IO.
+:::
+
+## Recap
+
+- IO contracts are about the system calls a program makes, seen as a list of `Exchange`s.
+- `requires io` and `ensures io` talk about the caller's calls so far, as `io.old` and `io.new`. In `main`, `io.log` has every call.
+- `always io` must hold after every system call, so it says something even about a run that never ends.
+- A crate's specs define the words, such as `cat`'s `Copying`, `IsDone` and `HasFailed`. They're trusted, so they're worth checking.
+- A program that does IO can't claim to end, and `cat` isn't proved to make progress.
+
+Next up: [Rattle AnTT Basics](/antt-basics/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "In requires io and ensures io, what are io.old and io.new about?",
+		options: ["The caller's own system calls so far, before and after", "The bytes in the buffer before and after", "The files on disk before and after"],
+		answerIndex: 0,
+	},
+	{
+		question: "When must an always io clause hold?",
+		options: ["Only when the function returns", "After each system call the function makes", "Only when the program starts"],
+		answerIndex: 1,
+	},
+	{
+		question: "Why does cat have no claim that it ends?",
+		options: ["It uses a loop with no measure", "It may panic on an error", "Any system call may block, so a program that does IO has no such claim"],
+		answerIndex: 2,
+	},
+]} />
+
+## Read more
+
+- [tests/programs/cat/specs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/specs/Lib.antt): the whole spec, with its imports from `std`
+- [tests/programs/cat/proofs/Lib.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/proofs/Lib.antt): the proofs of `write_all`, `copy` and `main`, for when you reach the Proofs section
+- [core's README](https://github.com/anthropics/rattle/blob/main/rattle/library/core/README.md): the "Reading a contract" table, with `requires io`, `ensures io`, `always io`, `Own` and `Kept`
+- [The programs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/README.md): which programs claim IO, what each must not prove, and "What the claims don't say"
+- [tests/programs/cp/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cp/src/main.rt): a claim about two files, with named clauses and `Kept`

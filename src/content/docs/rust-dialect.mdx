@@ -1,0 +1,198 @@
+---
+title: Rattle Rust Dialect
+description: "How to turn on Rattle's Rust dialect, what a build proves about code written in it, and where the dialect still differs from ordinary Rust."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Plain Rattle asks for a proof behind every `+`, every index and every cast. That's a lot to take on while you're still learning the syntax. The Rust dialect lets you write ordinary Rust instead, and Rattle still proves one thing about it: that it's memory safe. This page shows how to switch the dialect on, what that proof covers and what it leaves out, and the places where it isn't quite the Rust you know.
+
+## Two ways to turn it on
+
+The first way is an attribute at the top of a module. Here's a complete program from the dialect's tests that uses it:
+
+[tests/dialect/panics/add.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/panics/add.rt)
+
+```rust
+#![dialect(Rust)]
+
+fn add(a: u8, b: u8) -> u8 {
+    a + b
+}
+
+fn main() -> u8 {
+    add(255, 1)
+}
+```
+
+There's no contract and no proof, only Rust. `255 + 1` doesn't fit in a `u8`, so this program panics. In plain Rattle the same `a + b` would leave a **goal**: a fact the compiler needs you to prove, here that the sum can't overflow. In the dialect nothing is left to prove. The dialect's README puts the rule in one line: "integer overflow, division by zero, a shift that is out of range and a bad index all panic, and a panic aborts."
+
+The attribute covers the module and every submodule below it. A submodule can switch back with `#![dialect(Rattle)]`.
+
+The second way is the file name. A file that ends in `.rs` is in the dialect with no attribute at all. The `rs_files` test mixes both kinds. Its crate root is a `.rs` file:
+
+[tests/dialect/rs_files/src/main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/rs_files/src/main.rs)
+
+```rust
+//! A `.rs` root may print, and a `.rt` file below it may have a contract.
+
+mod native;
+
+fn main() {
+    println!("{} {}", native::ported::low_byte(300), native::same(7));
+}
+```
+
+Below it sits a plain Rattle file with a contract:
+
+[tests/dialect/rs_files/src/native.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/rs_files/src/native.rt)
+
+```rust
+pub mod ported;
+
+pub fn same(value: u8) -> u8
+    ensures { result ≡ value }
+{
+    value
+}
+```
+
+And below that, another `.rs` file:
+
+[tests/dialect/rs_files/src/native/ported.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/rs_files/src/native/ported.rs)
+
+```rust
+pub fn low_byte(value: u32) -> u8 {
+    value as u8
+}
+```
+
+The repo's expected output, from [tests/dialect/rs_files/expected.txt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/rs_files/expected.txt), is:
+
+Output:
+
+```text
+44 7
+```
+
+`same` promises, through its `ensures` clause, that it returns its argument, so `7` comes back. `low_byte(300)` prints `44` because in the dialect "a cast between integers truncates". 300 is 256 + 44, and only the low byte survives. In plain Rattle, `n as u8` would need a proof that the number fits.
+
+A `.rs` file has some rules of its own:
+
+- **It covers that file alone.** A `.rt` file below it is plain Rattle, as `native.rt` shows.
+- **It can't hold a contract, ghost code or `#![dialect(..)]`.** Marks such as `#[total]` count as contracts. To add one, rename the file to `.rt` and give it the attribute.
+- **As a crate root it makes the crate unconfined**, which means it may do any IO, such as `println!`.
+- **`ghost`, `requires`, `ensures` and `gen` are ordinary names in it**, so code that uses them as variable or function names is fine there.
+
+## What changes inside the dialect
+
+The dialect works like a Rust edition. Each module has a record of settings, and the dialect switches some of them on. The README's summary is short: "It is sugar for ordinary Rattle." The borrow checker, the backends and MIR (the compiler's internal form of your program) never see the dialect at all. Here's how a few everyday things compare.
+
+| You write | In the dialect | In plain Rattle |
+|---|---|---|
+| `a + b`, `a / b`, `a << n`, `a[i]` | A run-time check that aborts on failure | You prove there's no overflow, zero divisor, bad shift or bad index |
+| `&s[i..j]` | Runs as `s.get(i..j).unwrap()` | You prove the range is in bounds |
+| `a as T` | Truncates between integers, saturates from a float | You prove the number fits |
+| Float arithmetic | May give NaN | You prove the result isn't NaN |
+| `struct S` | Can be dropped, with no `derive` | Linear unless it gets `#[derive(Drop)]` |
+| A `main` with no clause | Treated as `#[unconfined]`, so it may print | Does no IO of its own unless it says so, for example with `#[unconfined]` |
+
+That's why the README can say: "So in a function, no operator, cast or index leaves a goal." Ordinary Rust gets through the build with no proofs written by hand.
+
+## What the proof covers
+
+A **verdict** is what a proved build gives you: the checked executable, plus the facts that were proved about it. For dialect code with no contracts, the verdict is about safety: no undefined behavior, for any input and any thread schedule. It isn't about correct output. The guide says it plainly: "This only shows that the program is safe, so it may still panic, run forever or print the wrong answer."
+
+The `varint` test makes the same point in its first comment: "A bad input can make it panic, and it is proved safe all the same."
+
+There's one more thing to trust. The step that rewrites dialect code into plain Rattle is part of the compiler's front end, and the front end isn't proved correct. The README says this rewriting is proved safe but has no spec, "and only tests check what it does." The threat model also warns that the front end silently miscompiles some programs, for example by picking a different method than you'd expect.
+
+:::caution[Safe isn't the same as correct]
+A dialect verdict rules out memory bugs. It says nothing about whether your totals add up, your loop ends or your program panics halfway through. Those need contracts, and a contract can only be written in a `.rt` file.
+:::
+
+## What still needs a proof
+
+Even in the dialect, three things leave goals:
+
+- **A call to a function with a `requires`**, unless it only asks for a closure's precondition, as `spawn` does.
+- **An override of an iterator's `count`, `last`, `nth` or `nth_back`**, which owes the trait's `ensures`. The README's simplest advice is to leave the override out.
+- **A claim that a function ends or never panics.**
+
+The `mixed` test shows the first one. Its plain Rattle root defines a function with a precondition:
+
+[tests/dialect/mixed/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/mixed/src/main.rt)
+
+```rust
+pub fn half(value: u8) -> u8
+    requires { value % 2 ≡ 0 }
+{
+    value / 2
+}
+```
+
+A dialect module in the same crate calls it:
+
+[tests/dialect/mixed/src/ported.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/mixed/src/ported.rt)
+
+```rust
+/// The call to `half` still needs a proof, which the test before it makes easy.
+pub fn run<D: Discard>(shelf: &Shelf, bin: D) -> u8 {
+    let low = *shelf.0 as u8;
+    if low % 2 == 0 { half(low) + bin.discard(Shelf(Box::new(0))) } else { 0 }
+}
+```
+
+`requires { value % 2 ≡ 0 }` says every caller must show that `value` is even. The `if` checks exactly that, but someone still has to prove it. This crate doesn't: its `BUILD.bazel` sets `proved = False` with the comment "It owes goals, and has no proofs."
+
+## Where it differs from real Rust
+
+The dialect's README is long, and much of it covers corner cases. These are the differences you're most likely to hit.
+
+- **Panics abort.** There's no unwinding. The guide says a panic kills the process without running any destructors.
+- **Comparisons have no laws.** In plain Rattle, `PartialEq`, `Eq`, `PartialOrd`, `Ord` and `Hash` come with laws, such as an order being transitive. In the dialect those names mean loose versions from `std::lang::rust`, which have none. The maps, the sets, the heap and sorting come from that module too, and "are proved only safe".
+- **`HashMap::new()` has a fixed seed.** So does `HashSet::new()`. Keys picked by an attacker can make them quadratic, so a program that takes such keys, like a server, has to ask for `RandomState`.
+- **Method lookup can surprise you.** In the README's words, "a call takes the first method that fits, by Rattle's types and Rattle's library. That may not be the one that you expect, and nothing warns of it yet." For example, the library's extra methods, such as `try_push` on a `Vec`, come before your trait's. To be sure, call through the trait, as `Trait::name(&value)`.
+- **Editions matter.** A `.rs` file gets the 2024 rules unless the build names 2015, 2018 or 2021. If you port older code, name its edition. Otherwise temporaries can be dropped in a different order, and a lock guard can be released earlier, silently.
+- **Conditions and lints.** A `.rs` file can use `cfg`, `cfg_attr` and `cfg!`, but a `.rt` file has only `cfg(test)`, so no condition can add or remove a contract. Code under a false `cfg` is erased first, so it's never checked or proved. There are no lints: `allow`, `deny` and `forbid` are erased too.
+- **Some Rust is refused.** Both dialects lack `static mut`, `union` and procedural macros. `str`, `[T]` and `dyn A` aren't types, as in plain Rattle. The README's Limits section lists dozens more forms the dialect refuses, such as a written `clone_from`. If the compiler rejects ordinary Rust, check that list before you assume the mistake is yours.
+
+## Recap
+
+- Turn the dialect on with `#![dialect(Rust)]` at the top of a module, or by naming a file `.rs`.
+- In the dialect, overflow, bad indices and bad shifts panic, casts truncate or saturate, floats may be NaN, and your types can be dropped.
+- No operator, cast or index leaves a goal, so the build proves the program safe with no proofs written by hand.
+- Safe means no undefined behavior. The program may still panic, run forever or print the wrong answer.
+- Calls to functions with a `requires` still need a proof, and comparisons, maps and sorting have no laws.
+
+Next up: [Rattle First Programs](/first-programs/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "What happens to integer overflow in a module marked with the Rust dialect attribute?",
+			options: ["It wraps around silently", "It leaves a goal you must prove", "It panics, and the panic aborts"],
+			answerIndex: 2,
+		},
+		{
+			question: "What does a verdict for dialect code with no contracts tell you?",
+			options: ["The program has no undefined behavior", "The program prints the right answer", "The program never panics"],
+			answerIndex: 0,
+		},
+		{
+			question: "Which of these still needs a proof inside the dialect?",
+			options: ["An index into a vector", "A call to a function that has a requires clause", "A cast from u32 to u8"],
+			answerIndex: 1,
+		},
+	]}
+/>
+
+## Read more
+
+- [The dialect's README](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/README.md): every rule, gotcha and limit of the Rust dialect
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the "Starting without proofs" section and the plain Rattle rules it contrasts with
+- [tests/dialect/rs_files/src/main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/rs_files/src/main.rs): a small crate that mixes `.rs` and `.rt` files
+- [tests/dialect/mixed/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/dialect/mixed/src/main.rt): each dialect calling the other
+- [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): what a verified build guarantees and what the front end is trusted for

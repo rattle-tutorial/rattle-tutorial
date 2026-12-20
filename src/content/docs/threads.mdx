@@ -1,0 +1,241 @@
+---
+title: Rattle Threads & Locks
+description: "How Rattle handles threads: a plain Mutex that may deadlock, Mutex<T, Leveled> with lock levels, no deadlocks for a total main, JoinHandle and atomics."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Threads in Rattle look like Rust's: you start them, you join them, you lock a `Mutex`. What's different is how much the compiler can promise. A plain mutex works with no proofs at all, but it can deadlock. A mutex with a **level** asks for a bit of proof work, and in return Rattle can show that your program never deadlocks. This page walks through both, then covers `JoinHandle` and atomics.
+
+## A plain Mutex needs no proofs
+
+The guide: "A plain `Mutex` doesn't need any proofs, but it may deadlock." Here's the `mutex` test program, written as an ordinary `.rs` file:
+
+```rust
+//! A mutex with no level needs no clause and no proof, whatever its holder does.
+
+use std::lang::rust::native::sync::{Arc, Mutex, MutexGuard};
+use std::lang::rust::native::thread;
+
+fn add(count: &Mutex<u32>) -> u32 {
+    let mut guard = count.lock();
+    *guard += 1;
+    drop(guard);
+    *count.lock()
+}
+
+fn add_often(count: &Mutex<u32>) {
+    for _ in 0..100 {
+        add(count);
+    }
+}
+
+fn take(count: &Mutex<u32>) -> MutexGuard<'_, u32> {
+    count.lock()
+}
+
+fn show(guard: MutexGuard<'_, u32>) {
+    println!("{}", *guard);
+}
+
+fn under<T, F: FnOnce(&mut T)>(mutex: &Mutex<T>, work: F) {
+    work(&mut *mutex.lock());
+}
+
+fn main() {
+    let count = Arc::new(Mutex::new(0));
+    let other = count.clone();
+    thread::join(move || add_often(&other), || add_often(&count));
+    show(take(&count));
+
+    under(&count, |it| *it += 1);
+    println!("{}", *count.lock());
+
+    let nested = Mutex::new(Mutex::new(vec![1]));
+    let outer = nested.lock();
+    let mut inner = outer.lock();
+    inner.push(2);
+    println!("{:?}", *inner);
+}
+```
+
+From [tests/programs/mutex/src/main.rs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/mutex/src/main.rs).
+
+The repo's expected output, from [tests/programs/mutex/output](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/mutex/output):
+
+Output:
+
+```text
+200
+201
+[1, 2]
+```
+
+- `thread::join` runs the two closures and waits for both. Each calls `add_often`, which adds 1 a hundred times, so the first line is 200.
+- `under` hands the locked value to a closure, which adds one more: 201.
+- The last part locks a mutex that sits inside another mutex and pushes onto the inner `Vec`.
+- Notice `count.lock()` with no `.unwrap()`. The guide: "Unlike in Rust, `lock()` and `join()` don't need an `unwrap()`." Since a panic aborts, they have no error to report.
+
+This program uses the Rust dialect's own lock types, from `std::lang::rust::native`. The std README says the dialect "has its own `Mutex`, `RwLock`, `Condvar`, `spawn` and `scope`, with no levels". The programs README lists one edit to this test that must not prove: taking the mutex "under a lock with a level". The std README gives the rule behind that: a mutex with no level "can deadlock, and only partial code that holds no lock with a level may take it." **Partial** code is code that isn't proved to end.
+
+## Lock levels
+
+To rule out deadlocks, you use `Mutex<T, Leveled>`. Each such lock gets a number, its level. Then, in the guide's words, "you prove that your code takes locks from the highest level to the lowest and releases every guard." The idea is old and simple: if every thread takes locks in the same downward order, no two threads can each be holding the lock the other one wants.
+
+The `counter` test has two threads that each count 50 times under a leveled lock and 50 times with an atomic:
+
+```rust
+fn count_on_two_threads<Brand>(tally: Tally<Brand>, left: Part<Brand>, right: Part<Brand>) -> u32
+    requires { specs.AreNewShares (0, 1) left right }
+    ensures { result ≡ 200 }
+    total_if { 2 < this-call.lock_limit }
+    panics_only_if { ⊥ }
+{
+    let locked = Mutex::with_level(tally);
+    let (atomic, atomic_left, atomic_right) = AtomicCounter::new();
+
+    let (first, second) = thread::join(
+        ||
+            requires { specs.AreUnused atomic.now (left, atomic_left) }
+            ensures { result ≡ specs.counted 50 (left, atomic_left) }
+            total_if { specs.MayLock locked.now this-call.lock_limit }
+        {
+            count(&locked, &atomic, (left, atomic_left))
+        },
+        ||
+            requires { specs.AreUnused atomic.now (right, atomic_right) }
+            ensures { result ≡ specs.counted 50 (right, atomic_right) }
+            total_if { specs.MayLock locked.now this-call.lock_limit }
+        {
+            count(&locked, &atomic, (right, atomic_right))
+        },
+    );
+    locked.into_inner().total(first.0, second.0) + atomic.total(first.1, second.1)
+}
+```
+
+From [tests/programs/counter/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/src/main.rt).
+
+- `Mutex::with_level(tally)` makes a leveled mutex. Its level is a **ghost argument**, a value that only exists in proofs, so you don't see it in the code. The crate's `proofs/Invariants.antt` supplies it:
+
+```text
+abbrev pub count_on_two_threads {𝓁} : (generics : _) → count_on_two_threads-given {𝓁} generics
+count_on_two_threads _ = record { with_level-locked-ghosts = record { level = some 0 } }
+```
+
+From [tests/programs/counter/proofs/Invariants.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/proofs/Invariants.antt). `level = some 0` puts the lock at level 0.
+
+- Each closure carries its own contract: what it needs, what it returns, and when it ends.
+- `total_if { 2 < this-call.lock_limit }` says when the function is sure to end. The core README explains the number. `this-call.lock_limit` is a ceiling: "What a total call may wait for has to be below this. The heap counts as 0, a mutex as its level plus 1, and a `JoinHandle` as its level."
+- The function returns 200, which is also the exit status the test expects. The file's opening comment: "No count is lost, and no thread waits forever."
+
+Inside `count` (not shown), each turn takes the lock, adds one and releases the guard before the next turn. The std README is strict here: the function that took a leveled lock has to drop or release that guard itself.
+
+Levels also restrict what you do while you hold one. The reference: "While a lock with a level is held, every call must be total, so the proof catches taking it again". That also rules out IO under the lock, since the std README points out that "any system call may block."
+
+## No deadlocks needs a total main
+
+This is the part that's easy to miss. Rattle only proves the absence of deadlock for a program whose `main` is `#[total]`. A total function never panics and always ends, and since any system call might block, total code does no IO. The reference states the cost: such a `main` "can't read or write, so its only output is its exit status." That's why `counter` reports its 200 as an exit status instead of printing it:
+
+```rust
+#[total]
+fn main() -> u8
+    ensures { result ≡ 200 }
+{
+    // This thread starts one of its own, and its box is freed by another.
+    let total = on_new_thread(||
+        ensures { result ≡ 200 }
+        total_if { 2 < this-call.lock_limit }
+    {
+        Box::new(counters::count_from_zero())
+    });
+    *total as u8
+}
+```
+
+From the same [counter/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/counter/src/main.rt), lines 83 to 95.
+
+The logic's guarantees README explains what the mark buys. A total claim says the process ends, and "It also says that every thread returns, even if `main`'s return didn't stop the others, unless the claim says that it detaches. So no threads deadlock." This only holds on a fair run, one where no thread is **starved**, meaning kept from ever running.
+
+The `endless` test shows where the line is. A total function there starts a thread that runs forever, and the programs README lists "Calling it from a total `main`" as an edit that must not prove.
+
+## JoinHandle and spawn
+
+The rules here mostly come from the std README:
+
+- "Dropping a `JoinHandle` detaches its thread." The thread carries on by itself.
+- Because a detached thread may then drop its result, `spawn` needs `T: Drop` for the result type.
+- `spawn` aborts when it's refused a thread, "as `Box::new` does when it is refused memory." A `Builder` gives `Err` instead.
+- A `JoinHandle` has no `thread` or `is_finished`, and `Builder::name` does nothing.
+- If the closure has already returned, dropping the handle waits for the thread's destructors and is `#[partial]`, "so total code uses `spawn_detached`."
+
+## Atomics
+
+With atomics, memory ordering matters, and the proof checks it. The `dekker` test is the first step of Dekker's lock: raise your own flag, then go in only if the other thread's flag is down.
+
+```rust
+/// With only release and acquire, both threads could read 0, and so race.
+#[total]
+fn try_to_visit(own: &Flag, other: &Flag, visits: &Visits, ticket: Ticket)
+    requires { ticket ≡ specs.ticket_for own.now other.now visits.now }
+{
+    let Ticket {} = ticket;
+    own.0.store(1, Ordering::SeqCst);
+    if other.0.load(Ordering::SeqCst) == 0 {
+        unsafe { *visits.0.get() += 1 };
+    }
+}
+```
+
+From [tests/programs/dekker/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/dekker/src/main.rt).
+
+- Each of the two threads stores 1 into its own flag, then loads the other's. With `SeqCst`, the proof shows they can't both see 0, which is what `tear_down`'s `ensures { result ≤ 1 }` and the exit status of 0 rely on.
+- The comment says why the ordering matters: "With only release and acquire, both threads could read 0, and so race." The programs README lists exactly that change as one that must not prove.
+- `Ticket` is a linear token, "One thread's right to try once", and `let Ticket {} = ticket;` uses it up.
+
+A few more rules, from the guide and the core README:
+
+- "`Relaxed` atomics behave like acquires or releases."
+- A call that names an ordering it can't have, such as `store(x, AcqRel)`, is refused.
+- `fetch_and`, `fetch_max` and their kin retry, so they're partial.
+- The 64-bit atomics need a 64-bit target.
+
+## Recap
+
+- A plain `Mutex` needs no proofs and may deadlock. Only partial code that holds no leveled lock may take one.
+- `Mutex<T, Leveled>` gives each lock a level. You prove that locks are taken from high to low and every guard is released.
+- Rattle proves there's no deadlock only when `main` is `#[total]`, and such a `main` can't do IO.
+- Dropping a `JoinHandle` detaches the thread. `lock()` and `join()` need no `unwrap()`.
+- Atomic orderings are checked. `Relaxed` acts as an acquire or a release.
+
+Next up: [Rattle Limitations](/limitations/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Which mutex lets Rattle rule out deadlocks?",
+			options: ["Mutex with Leveled, given a level", "A plain Mutex", "Neither kind"],
+			answerIndex: 0,
+		},
+		{
+			question: "What happens when you drop a JoinHandle?",
+			options: ["The thread is killed", "The program waits forever", "The thread is detached"],
+			answerIndex: 2,
+		},
+		{
+			question: "Why can a total main not print anything?",
+			options: ["Printing is unsafe code", "Any system call may block, so total code does no IO", "main must return a u8"],
+			answerIndex: 1,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the section "Threads"
+- [The std README](https://github.com/anthropics/rattle/blob/main/rattle/library/std/README.md): "Threads and locks", with every rule for mutexes, joins and condition variables
+- [The core README](https://github.com/anthropics/rattle/blob/main/rattle/library/core/README.md): how to read `lock_limit` and the rules for atomics
+- [What is proved of a program](https://github.com/anthropics/rattle/blob/main/rattle/logic/guarantees/README.md): what a total claim says about threads
+- [The verified programs](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/README.md): `counter`, `dekker`, `mutex` and `endless`, with the edits that must not prove

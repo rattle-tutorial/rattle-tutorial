@@ -1,0 +1,195 @@
+---
+title: Rattle References in Contracts
+description: "How Rattle contracts talk about borrowed values: .now for a shared reference, .old and .new for a mutable one, with real push, at and ticket examples."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Rust code passes references everywhere, and a contract needs a way to talk about what's behind them. With a `&mut` it needs more than that: it has to say how the value changed. Rattle solves both with three short suffixes, `.now`, `.old` and `.new`. This page shows each one on real functions from the repository.
+
+## The short version
+
+`core`'s README has the notation in a table, which `std` uses too:
+
+| In a clause | What it is |
+|---|---|
+| `x.now` | What a `&` points to |
+| `x.old`, `x.new` | What a `&mut` points to, and what its lender gets back |
+
+The reference words the second row more precisely: "For a `&mut`, `x.old` is the value at the call and `x.new` is its value when the borrow ends."
+
+Keep in mind that clauses see mathematical values. So `x.now` for a `&Vec<u8>` is a list of numbers, and `x.old` for a `&mut u8` is a natural number.
+
+## Shared references: .now
+
+The repository's top-level README opens with this accessor of a `Vec`. From [README.md](https://github.com/anthropics/rattle/blob/main/README.md):
+
+```rust
+#[total]
+pub fn at(&self, index: usize) -> &T
+    requires { index < length self.now }
+    ensures { specs.IsAt self.now index result.now }
+{
+    unsafe { &*self.buffer.as_ptr().add(index) }
+}
+```
+
+Go through it piece by piece.
+
+- `self` is a `&Vec<T>`, so `self.now` is the vector as a list.
+- `length self.now` is that list's length. `length` comes from the prelude.
+- The `requires` asks every caller to prove the index is in bounds. In return, the body does no bounds check. The README says it "has no bounds check, since each caller proves that the index is in bounds."
+- The function returns a `&T`, so `result.now` is the element it points to.
+- `specs.IsAt self.now index result.now` says that element is the one at `index`.
+
+`IsAt` is a two-line spec in the `vec` program. From [tests/programs/vec/vec/specs/Elements.antt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/vec/vec/specs/Elements.antt):
+
+```text
+abbrev pub IsAt : {A : Type 0} → List A → (index : ℕ) → A → Type 0
+IsAt list index x = get_elem? list index ≡ some x
+```
+
+Looking up `index` in `list` gives `some x`. That's all "is at" means.
+
+A plainer example takes two shared references. It's from the `cp` program, [tests/programs/cp/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cp/src/main.rt):
+
+```rust
+fn can_copy(source: &Metadata, target: &Metadata) -> bool
+    ensures { result ≡ specs.can_copy source.now target.now }
+{
+    let is_same = source.dev() == target.dev() && source.ino() == target.ino();
+    !is_same && !source.is_dir()
+}
+```
+
+Both parameters are `&Metadata`, so the clause reads them as `source.now` and `target.now` and hands them to a spec of the same name. The doc comment on a nearby function explains why it matters: "Two paths may name one file, and then emptying the target would destroy the source."
+
+## Mutable references: .old and .new
+
+Here's the guide's example, the contract of `push`. From [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md):
+
+```rust
+pub fn push(&mut self, value: T)
+    ensures { self.new ≡ self.old ++ [ value ] }
+```
+
+`self.old` is the vector when `push` is called. `self.new` is the vector the caller gets back when the borrow ends. `++` appends two lists, and `[ value ]` is a list of one item. So, in the guide's words, "the new vector is the old one with `value` appended."
+
+A small counter shows `.old` doing more work. This is from the `cancel` program, [tests/programs/cancel/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cancel/src/main.rt):
+
+```rust
+/// Takes the next ticket. Canceling it takes none.
+async fn take_ticket(next: &mut u8) -> u8
+    requires { next.old < 255 }
+    ensures { (result ≡ next.old) × (next.new ≡ next.old + 1) }
+    canceled { next.new ≡ next.old }
+{
+    Pause { is_over: false }.await;
+
+    *next += 1;
+    *next - 1
+}
+```
+
+- `requires { next.old < 255 }` is there for the body's sake. `*next += 1` has to be proved not to overflow a `u8`, and the body can only prove that if the counter starts below 255. See [Rattle Operators](/operators/) for the goals that operators create.
+- `ensures` says two things, joined by `×`: the function returns the old value, and the counter ends one higher.
+- `canceled` is a clause for `async fn` only. The reference says it "holds if the future is dropped before it is ready." Here it says a canceled call leaves the counter alone, which fits the body: the counter only changes after the `await`.
+
+And one that changes a value and then changes it back. From [tests/programs/text/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/text/src/main.rt):
+
+```rust
+fn push_and_pop(text: &mut String, c: char) -> Option<char>
+    ensures { (result ≡ Some c) × (text.new ≡ text.old) }
+{
+    text.push(c);
+    text.pop()
+}
+```
+
+The body does two things, but the contract only cares about the end result: you get `Some c` back, and the string you lent is the string you get back. The proof leans on the library's contracts for `push` and `pop`. The programs README describes this program as showing that "pushing and popping a character" gives it back.
+
+## Where .old and .new are allowed
+
+A `requires` is about the moment of the call, before the body runs, so there's no new value yet to talk about. The contract reference says a path like `x.new` from a parameter "is refused" in a `requires`, and in a few other clauses such as `total_if` and `panics_only_if`. It adds that this "is a check of the text, for slips", so read it as a guard against typos.
+
+Two more rules from the reference:
+
+- "For a `&mut [T]`, the two are equally long." A function can change the items of a mutable slice, but not its length.
+- `.new` is the value "when the borrow ends", whenever that is. The derivation README puts it as a principle: "A lent place's value is whatever its reference ends with."
+
+## Returning a mutable reference
+
+That principle pays off when a function hands out a `&mut`. Here's the example from the derivation README, [compiler/proving/derivation/README.md](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md):
+
+```rust
+pub enum List {
+    Last(u8),
+    Cons(u8, Box<List>),
+}
+
+#[total]
+pub fn last_mut(mut list: &mut List) -> &mut u8
+    ensures found { result.old ≡ specs.last list.old }
+    ensures updates { list.new ≡ specs.set_last list.old result.new }
+{
+    loop {                                      // loop-list-init
+        match list {
+            List::Last(item) => return item,    // returns-in-Last-clause-found and -updates
+            List::Cons(_, rest) => list = rest, // loop-list-preserved and -smaller
+        }
+    }
+}
+```
+
+`result` is a `&mut u8` pointing into the list, so it has its own `.old` and `.new`.
+
+- `found` says the returned reference starts out holding the list's last item.
+- `updates` is the clever part. `result.new` is whatever the caller writes through that reference before letting it go. The clause says the list the lender gets back is the old list with its last item set to that value.
+
+So the contract can describe a write that hasn't happened yet. The README says these facts "work like observations of prophecies". It also notes the payoff: "a returned `&mut` needs only a plain `ensures`." The comments name the goals this function leaves. Goals are the subject of [Rattle Proofs](/proofs/).
+
+## In loops and proofs
+
+The same names show up outside contracts, with small twists. The reference says a loop's invariant "sees what a `&` variable points to as its `.now`", while a measure sees it directly. And in a `prove!` inside a body, "for a `&mut` variable `n`, `n.old` there is what it points to now." Loop invariants have their own lesson, [Rattle Loop Invariants](/loops/).
+
+:::caution[Cells are opaque]
+`.now` gives you the value behind a `&`, but not what's inside a cell. The contract reference says "a clause sees nothing inside a `Cell`, `RefCell`, `OnceCell`, `Mutex`, atomic or `Weak`, so any two are equal". A contract can't promise anything about a cell's contents through `.now`. It does see a lock's level.
+:::
+
+## Recap
+
+- `x.now` is the value behind a shared reference `&`.
+- `x.old` is the value behind a `&mut` at the call, and `x.new` is its value when the borrow ends.
+- A `requires` talks about `.old`. Writing `x.new` from a parameter there is refused.
+- A returned `&mut` has its own `.old` and `.new`, so a contract can describe what the caller will write through it.
+- Clauses see nothing inside cells, so `.now` of a `Cell` tells you nothing about its contents.
+
+Next up: [Rattle Specs](/specs/).
+
+## Quick check
+
+<Quiz questions={[
+	{
+		question: "In a clause, what is x.now when x is a shared reference?",
+		options: ["The value it points to", "Its address in memory", "The value after the function returns"],
+		answerIndex: 0,
+	},
+	{
+		question: "For a &mut parameter n, what does n.new mean?",
+		options: ["The value at the call", "The value when the borrow ends", "A newly allocated copy"],
+		answerIndex: 1,
+	},
+	{
+		question: "Why does take_ticket require next.old < 255?",
+		options: ["To keep its future pinned", "Because u8 values above 255 are rejected at run time", "So that adding 1 to the counter can be proved not to overflow"],
+		answerIndex: 2,
+	},
+]} />
+
+## Read more
+
+- [core's README](https://github.com/anthropics/rattle/blob/main/rattle/library/core/README.md): the "Reading a contract" table, with `.now`, `.old` and `.new`
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the `push` example and its explanation
+- [Derivations](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/derivation/README.md): `last_mut`, and how a lent value's last value is known
+- [tests/programs/cancel/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cancel/src/main.rt): `.old` and `.new` with `canceled` clauses on `async fn`
+- [The Rattle README](https://github.com/anthropics/rattle/blob/main/README.md): the `Vec` accessor `at` and an overview of how contracts become proof goals

@@ -1,0 +1,150 @@
+---
+title: Rattle FAQ
+description: "Short, sourced answers to the questions beginners ask first about Rattle: platforms, build times, proofs, panics, foreign code, packages and trust."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+These are the questions people tend to ask in their first hour with Rattle. Each answer is short and names the file in the Rattle repository that backs it up, so you can check it yourself.
+
+## Getting started
+
+### Do I need to know Rust first?
+
+It helps a lot. The guide opens with "Rattle should feel familiar if you know Rust": ownership, `&` and `&mut`, structs, enums, pattern matching, traits, closures and `async` all carry over. The top-level README says Rattle's "syntax, type system, MIR, and standard library all follow Rust's." If you've never written Rust, learn a little of it first.
+
+Source: [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md). See also [Rattle vs Rust](/rattle-vs-rust/).
+
+### Can I run it on Windows or macOS?
+
+No. "Rattle only supports x86-64 Linux." You also need a processor with AVX2, 16 GiB of memory, about 10 GB of disk, network access, gcc and Bazelisk installed as `bazel`.
+
+Source: [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md). See also [Rattle Get Started](/get-started/).
+
+### How long does the first build take?
+
+Building the compiler from source "takes four to six hours" on 12 cores, and needs 32 GiB of memory. After that, the README says the first build of a program "checks the logic and standard library, which takes about 5 minutes on 12 cores."
+
+Source: [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md).
+
+### What is AnTT?
+
+It's the language that contracts and proofs are written in. The top-level README calls it "the dependent type theory and proof assistant in which contracts and proofs are written", and the guide compares it to Agda or Lean. A proof assistant is a program that checks every step of a proof. Your `specs/` and `proofs/` folders hold AnTT files.
+
+Source: [README.md](https://github.com/anthropics/rattle/blob/main/README.md). See also [Rattle AnTT Basics](/antt-basics/).
+
+## Writing code
+
+### Do I have to write proofs for everything?
+
+No. A function with no contract is still proved to have no undefined behavior. And in the Rust dialect you can start from ordinary Rust and get memory safety proofs, "often without manual proof effort." The guide says Rattle proves this function safe "without any contracts or handwritten proofs":
+
+```rust
+fn normalize(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphabetic())
+        .collect::<String>()
+        .to_lowercase()
+}
+```
+
+From [tests/first_programs/word_frequency/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/first_programs/word_frequency/src/main.rt).
+
+The catch is that this only shows the program is safe. It "may still panic, run forever or print the wrong answer."
+
+Sources: [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md) and [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md). See also [Rattle Rust Dialect](/rust-dialect/).
+
+### Why does a + b need a proof?
+
+Because plain Rattle doesn't check for overflow while the program runs. Each operator that can fail "creates a proof obligation" instead. If you want a number to wrap around, call `wrapping_add`.
+
+Source: [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md). See also [Rattle Operators](/operators/).
+
+### Why is it an error when my struct goes out of scope?
+
+Because types are linear unless they implement `Drop`. For a linear type, "A value must be consumed exactly once, so letting it go out of scope is an error." Add `#[derive(Drop)]` to get Rust's usual behavior.
+
+Source: [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md). See also [Rattle Linear Types & Drop](/linear-types/).
+
+### What happens when a proof fails?
+
+The build fails, and "prints each open goal along with what is known at that point in the code." While you work, you can write `?` for any part of a proof you haven't finished, "and the build will print what it needs there."
+
+Source: [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md). See also [Rattle Tactics & Holes](/tactics/).
+
+### Can I skip proofs while I iterate?
+
+Yes, in a few ways. `bazel run //PACKAGE:NAME.dev` rechecks only what changed. `proved = False` in a rule skips its proofs. `rattle build --unproved` skips them and works without Bazel. The guide is clear about the price: "Rattle makes no guarantees for these builds, even for safe code."
+
+Source: [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md). See also [Rattle Build Commands](/building/).
+
+### Can I use crates from crates.io?
+
+Not through a package manager, because Rattle doesn't have one. The guide lists "procedural macros, build scripts or a package manager" as missing, and the top-level README says Rattle "assumes a monorepo-like setup driven by Bazel and doesn't provide any package registry."
+
+Source: [README.md](https://github.com/anthropics/rattle/blob/main/README.md). See also [Rattle Limitations](/limitations/).
+
+### Can I call C code?
+
+Yes, with weaker guarantees. "Calls to C take their declared contract as an axiom, and no theorem covers the resulting executable." The threat model adds that "one false axiom voids every guarantee, including memory safety."
+
+Sources: [README.md](https://github.com/anthropics/rattle/blob/main/README.md) and [docs/THREAT_MODEL.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md). See also [What Rattle Proves](/trust/).
+
+## Trust and status
+
+### Can a verified program still crash?
+
+Yes. It can panic, unless its contract rules that out with a mark such as `#[total]` or `#[never_panics]`. And it can abort by "running out of stack or heap". A panic kills the process with `SIGILL`, and a stack overflow with `SIGTRAP`.
+
+Sources: [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md) and [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md). See also [Rattle Panics](/panics/).
+
+### Do I have to read the proofs to trust a program?
+
+No. "To learn what a crate promises, you only need to read its contracts, its `specs/`, the definitions that they import, and its Bazel file, since AnTT checks the proofs for you." What you do take on trust is the rest: the front end, AnTT and the model of x86 and Linux.
+
+Source: [docs/GUIDE.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md). See also [What Rattle Proves](/trust/).
+
+### Can I use it in production?
+
+Not yet. The README calls it a "Research preview. Not maintained and not accepting contributions." It isn't security audited, and the top-level README asks: "Please do not use either for production use cases."
+
+Source: [README.md](https://github.com/anthropics/rattle/blob/main/README.md). See also [Rattle Limitations](/limitations/).
+
+## Recap
+
+- Rattle feels like Rust, runs only on x86-64 Linux, and takes hours to build from source.
+- You don't have to prove everything: code with no contract is still proved to have no undefined behavior.
+- Operators, linear types and panics are the three things that surprise Rust developers first.
+- To trust a program, read its contracts and specs, not its proofs.
+
+Next up: start again from the beginning with [Rattle Intro](/intro/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Which files do you need to read to know what a crate promises?",
+			options: ["Its proofs/ folder", "Its contracts, specs/, their imports and its Bazel file", "Only its src/main.rt"],
+			answerIndex: 1,
+		},
+		{
+			question: "What does Rattle use instead of a package manager?",
+			options: ["A monorepo-like setup driven by Bazel", "crates.io", "npm"],
+			answerIndex: 0,
+		},
+		{
+			question: "What does code in the Rust dialect get proved without any contracts?",
+			options: ["That it prints the right answer", "That it never panics", "That it is memory safe"],
+			answerIndex: 2,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the official walk through crates, contracts and proofs
+- [Getting started](https://github.com/anthropics/rattle/blob/main/rattle/README.md): requirements, build and test commands
+- [The top-level README](https://github.com/anthropics/rattle/blob/main/README.md): goals, security considerations and open questions
+- [Threat model](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md): what the proofs do and don't cover
+- [AnTT primer](https://github.com/anthropics/rattle/blob/main/antt/docs/primer.md): the language that specs and proofs are written in

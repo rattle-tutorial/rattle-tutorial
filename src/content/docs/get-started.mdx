@@ -1,0 +1,165 @@
+---
+title: Rattle Get Started
+description: "What you need to build Rattle from source, the bootstrap command, the first two commands to run, and how long each step takes according to the README."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Getting Rattle running takes a specific kind of machine and a fair amount of waiting. This page lists what you need, how to build the compiler from source, and the first two commands to run once it's built. The times all come from the README, so you can plan around them.
+
+## What you need
+
+Rattle only runs on one platform: x86-64 Linux. There's no Windows or macOS version. The README lists these requirements:
+
+| Need | Where the README asks for it |
+|---|---|
+| x86-64 Linux, on a processor with AVX2 | Getting started |
+| 16 GiB of memory | Getting started |
+| About 10 GB of disk | Getting started |
+| Network access | Getting started, and building from source |
+| `gcc` | Getting started |
+| Bazelisk, installed as `bazel` | Getting started |
+| `rustup` and 32 GiB of memory | Building the compiler from source |
+| Bash 4.4 or later, GNU coreutils 8.31 or later | Building the compiler from source |
+| The x86 model, in `../x86-model` | Building the compiler from source |
+
+A few of these need a word of explanation.
+
+**AVX2** is an extension to the x86-64 instruction set. Check that your processor supports it before you start a build that runs for hours.
+
+**Bazel** is the build tool that Rattle uses in place of something like Cargo. **Bazelisk** is a small launcher that runs the right Bazel version for a project. The README asks you to install it under the name `bazel`, so the commands on these pages work as written.
+
+**The x86 model** sits in its own folder in the same repository. When you clone the repository, you get the `rattle/` and `x86-model/` folders side by side, which is what `../x86-model` means when you're inside `rattle/`.
+
+## Building the compiler
+
+The Rattle compiler is written in Rattle. So something else has to compile it first. That something is AnTT, which can run programs as well as check proofs. This process is called **bootstrapping**, and it means you can build the whole toolchain from source without downloading a prebuilt Rattle binary.
+
+From the `rattle/` folder, run these two lines:
+
+```sh
+(cd ../antt && rustup target add x86_64-unknown-linux-musl)
+./bootstrap.sh
+```
+
+From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md), lines 58 and 59.
+
+The first line steps into the `antt/` folder and adds a Rust target that builds against musl, a small C library. The parentheses run it in a subshell, so you end up back in `rattle/` afterwards. The second line starts the bootstrap itself.
+
+Here's what the bootstrap does, in the README's order:
+
+1. It builds AnTT with Cargo.
+2. It uses AnTT to build a first compiler.
+3. It rebuilds the compiler with itself four times, checking that the last two builds match byte for byte.
+
+The finished compiler is `build/rattle`. Plan for **four to six hours on 12 cores with 32 GiB of memory**.
+
+Two things the README warns about, so they don't worry you. "A healthy run can be silent for an hour." It also "prints a harmless note that some functions aren't compiled." Neither means the build is stuck or broken.
+
+If you later edit the compiler or the logic, you don't need to start from zero. `./bootstrap.sh build/rattle` rebuilds from your existing compiler, which the README says takes about 45 minutes.
+
+:::note[The compiler binary itself isn't verified]
+The backend's source code is verified, but the `rattle` executable you run isn't. The README explains why: it "statically links AnTT and we build it without checking proofs." That's part of what the threat model calls the trusted base.
+:::
+
+## Your first two commands
+
+With `build/rattle` in place, run these from the `rattle/` folder:
+
+```sh
+echo hello | bazel run //tests/programs/cat   # prove a program that copies its input, and run it
+bazel test //tests/runner/stack:stack_test    # run a crate's #[test] functions
+```
+
+From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md), lines 34 and 35.
+
+The `//tests/programs/cat` part is a Bazel label. `//` means the root of the module, here the `rattle/` folder. What follows is the path to a folder with a `BUILD.bazel` file in it. After a colon comes the name of one target in that file, as in `:stack_test`. With no colon, Bazel takes the target named after the folder, here `cat`.
+
+**The first command** builds the `cat` program, proves it, and runs it. `bazel run` does the build first and only runs the program if the build succeeds. The program's own comment says it "Copies its input to its output." So the word `hello` that `echo` pipes in is what it should copy out.
+
+This first build has extra work to do. The README says it "checks the logic and standard library, which takes about 5 minutes on 12 cores."
+
+**The second command** builds a small library crate called `stack` and runs its tests. Its `BUILD.bazel` defines two rules, the library and the test runner:
+
+```python
+rattle_library(
+    name = "stack",
+    deps = ["//library/std"],
+)
+
+rattle_test(
+    name = "stack_test",
+    size = "small",
+    crate = ":stack",
+)
+```
+
+From [tests/runner/stack/BUILD.bazel](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/stack/BUILD.bazel), lines 8 to 17.
+
+`rattle_test` points at the crate with `crate = ":stack"`. The crate has four `#[test]` functions, in `src/lib.rt` and `src/tests.rt`. The test runner's README says each test "runs in a process of its own, so an abort or a timeout fails only that test." The tests are also proved, like any other function, every time the crate is built.
+
+## What success looks like
+
+Don't expect a stream of messages about proofs. The reference says "A proved build that passes usually prints nothing." The exceptions are any axioms the program relies on and notes about unusual options.
+
+When a proof is missing or wrong, the build fails. The guide says it then "prints each open goal along with what is known at that point in the code."
+
+:::tip[Trust the exit status]
+The reference warns that the last good executable can stay on disk after a build that fails. So the presence of a file proves nothing. Go by Bazel's exit status: 0 means the build, and its proofs, passed.
+:::
+
+## Optional: the full test suite
+
+If you want to check the whole repository, the README gives two more commands:
+
+```sh
+bazel test --define checked=off //...              # tests, and proofs of the logic, library and examples
+bazel test //compiler:proved //compiler:verdicts   # the compiler's own proofs
+```
+
+From [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md), lines 69 and 70.
+
+These take about 90 and 45 minutes on 12 cores. The README says to allow 32 GiB of memory and 100 GB of disk.
+
+:::caution[Use a sandbox]
+"The tests run unverified programs, so we recommend running them in a sandbox." A sandbox here means an isolated machine or container that can't touch your own files. Take that advice seriously: an unverified program has none of Rattle's guarantees.
+:::
+
+## Recap
+
+- Rattle needs x86-64 Linux with AVX2, 16 GiB of memory (32 GiB to build the compiler), about 10 GB of disk, `gcc` and Bazelisk installed as `bazel`.
+- `./bootstrap.sh` builds the compiler from source through AnTT in four to six hours, and leaves it at `build/rattle`.
+- `echo hello | bazel run //tests/programs/cat` proves and runs a first program; the first build takes about 5 minutes.
+- `bazel test //tests/runner/stack:stack_test` runs a crate's `#[test]` functions.
+- A passing proved build usually prints nothing, so go by the exit status.
+
+Next up: [Rattle Hello World](/hello-world/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Which tool builds the very first Rattle compiler during the bootstrap?",
+			options: ["A prebuilt Rattle binary", "AnTT", "GCC"],
+			answerIndex: 1,
+		},
+		{
+			question: "According to the README, how long does bootstrapping take on 12 cores with 32 GiB of memory?",
+			options: ["About 5 minutes", "About 45 minutes", "Four to six hours"],
+			answerIndex: 2,
+		},
+		{
+			question: "A proved build passes. What does it usually print about its proofs?",
+			options: ["Nothing, apart from any axioms and notes on unusual options", "A list of every goal it proved", "A summary score for each function"],
+			answerIndex: 0,
+		},
+	]}
+/>
+
+## Read more
+
+- [rattle/README.md](https://github.com/anthropics/rattle/blob/main/rattle/README.md): requirements, the bootstrap, the first commands and the test suite
+- [Bootstrapping](https://github.com/anthropics/rattle/blob/main/rattle/bootstrap/README.md): each stage of the bootstrap and what it trusts
+- [Running tests](https://github.com/anthropics/rattle/blob/main/rattle/tests/runner/README.md): how `#[test]` functions are run and proved
+- [tests/programs/cat/src/main.rt](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/src/main.rt): the program behind the first command, with its contracts about IO

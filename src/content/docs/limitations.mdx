@@ -1,0 +1,139 @@
+---
+title: Rattle Limitations
+description: "What Rattle can't do yet: missing language and library features, the single x86-64 Linux target, resource aborts, its preview status and open questions."
+---
+
+import Quiz from '../../components/Quiz.astro';
+
+Every young language has gaps, and Rattle is unusually open about its own. This page puts them in one place: where it runs, what the language and library leave out, what a verified program still can't promise, and the questions its authors list as open. Read it before you plan anything bigger than an experiment.
+
+## Where it runs
+
+"Rattle only supports x86-64 Linux," says its README. The top-level README is more exact: "We currently only support x86-64 Linux with no glibc." The proofs are written against a model of an x86-64-v3 processor and a kernel that "behaves as Linux 6.18 intends."
+
+Here's what the README asks for:
+
+| You need | Details |
+|---|---|
+| A processor | x86-64 with AVX2 |
+| Memory | 16 GiB to use it, 32 GiB to build the compiler |
+| Disk | About 10 GB |
+| Tools | gcc, Bazelisk installed as `bazel`, network access, and rustup for the compiler build |
+| Time | Four to six hours to bootstrap the compiler on 12 cores |
+
+Operating system kernels aren't covered yet either. The `core` library needs no operating system, but its README says "Nothing links it into a kernel yet, since the only host is Linux".
+
+## Where the project stands
+
+- The README calls it a "Research preview. Not maintained and not accepting contributions."
+- It isn't security audited, so it "should not be used for deployment or verification of untrusted or malicious code."
+- "AnTT and Rattle both have known holes, and there may be more."
+- The contract syntax isn't settled. The reference's section on contracts opens with "The syntax in this section is still changing."
+
+## What the language leaves out
+
+From the guide's and the reference's lists of what is missing:
+
+| Area | What's not there |
+|---|---|
+| Language | `static mut`, `union`, `repr(packed)`, `repr(C)` or a 128-bit `repr` on an enum, `asm!`, `core::arch`, `include_bytes!` |
+| Also refused | `GlobalAlloc`, `read_volatile`, `#[link]`, `extern "system"`, and statics in `extern` blocks |
+| Tooling | Procedural macros, build scripts and a package manager |
+| Async | `async` closures can't have clauses or lend their captures yet. There are no generators and no `AsyncFn`. |
+| Debug information | Executables name their functions, but have no line or unwind tables. An inlined function shows up under its caller's name. |
+
+There's a different way to write machine code, though: an `asm fn`, which the guide says "contains machine code that is verified against its contract." And for debugging, the reference says that with `fuel = 0` in its rule, a proved program inlines nothing.
+
+## What the library leaves out
+
+- The library has most of the usual types, but "lacks their rarer methods, and can't start a process." There's no `Command`.
+- `os::linux` has only some system calls, and not `mmap`, `mprotect`, `sigaltstack` or `io_uring`.
+- `Vec` and `Box` take an allocator, but `String`, the maps, `VecDeque`, `Rc` and `Arc` don't.
+- Nothing sets an environment variable, a `Backtrace` has no frames, and a `Condvar` has no timed wait.
+- It's proved safe apart from a few modules, but most of it "doesn't have functional contracts yet." So you can't prove a claim that depends on what some iterators yield.
+- A program that can reach one of the library's unproved modules gets no verdict, and needs `proved = False` in its rule.
+
+## Gaps in the proofs
+
+- **Foreign code.** "Calling a foreign function takes its contract as an axiom, and no theorem covers the resulting executable." A program that foreign code calls into needs `proved = False`.
+- **Generated proofs.** The compiler can't generate proofs for some safe code. For some valid functions it generates one that doesn't check, and you get "compiler bug: the proof generated .. doesn't check".
+- **Proofs by hand.** Code that uses raw pointers needs a handwritten proof in separation logic, which the guide calls "much more work". For now that's also true of some safe code.
+- **Size.** "Very large functions and crates can also exceed AnTT's step limit." Under "Proofs of very large crates", the reference adds: "One of 3,000 generated functions takes over half of AnTT's step limit, which `rattle` has no option to raise."
+- **Generic types.** A type that's too large, nests too deeply or contains itself "may compile and then abort at run time, even in a verified program."
+
+## What a verified program still can't promise
+
+The Rattle README: "A verified program can still abort by running out of stack or heap, and the backend's theorem allows a stack overflow at any call." The threat model details show how far that goes, with a body that is silly on purpose:
+
+```rust
+let mut all = std::vec::from_elem(0u8, !0);
+all.push(0);
+let _count = all.len();
+0
+```
+
+From [docs/THREAT_MODEL_DETAILS.md](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL_DETAILS.md).
+
+The document's own explanation: "This body always runs out of memory, since that length can't fit in a `usize`. So it meets any `ensures`, even as `#[total]`." `!0` is the largest possible `usize`, so this can never succeed, and a run that aborts never returns to break a promise. A verdict alone doesn't tell you that a program gets anything done. You still have to run it.
+
+Other things no verdict claims, according to the threat model: anything about "time, memory usage or side channels". And a contract about IO "describes a program's system calls rather than what ends up on disk." The README's open questions add that Rattle can prove termination "but can't show liveness", which means it can't prove that something good eventually happens, such as a server answering every request.
+
+## Open questions
+
+The top-level README ends with ten open questions. Here is each one in plain words, with what it means for you today:
+
+| Question | Where things stand |
+|---|---|
+| Effects | Panics, ending and system calls each have their own clause. There's no single effect system. |
+| Contract legibility | Contracts are written in AnTT, which most readers don't know yet. |
+| Stack and heap overflow | The semantics model them, but nothing lets you rule them out yet. |
+| Liveness and constant time | Termination can be proved. Timing and side channels can't. |
+| Foreign code | Calls to C rest on axioms, with no theorem across languages. |
+| Kernel development | It would need a freestanding target, a model of the hardware and special assembly stubs. |
+| More targets | Only x86-64 Linux, with no glibc. |
+| Scaling verification | Rattle verifies a single user-space Linux process. |
+| Incremental adoption | No easy path yet from an existing Rust crate graph, or from JavaScript, the JVM or .NET. |
+| Toolchain and packages | It assumes a monorepo-like Bazel setup, with no package registry. |
+
+:::caution[Not for production]
+The top-level README asks you directly: "Please do not use either for production use cases." That covers both Rattle and AnTT. Treat it as a language to learn from and experiment with.
+:::
+
+## Recap
+
+- Rattle runs only on x86-64 Linux, and it's a research preview with known holes.
+- Missing pieces include `static mut`, `union`, procedural macros, a package manager, starting processes and most of the library's functional contracts.
+- Foreign code is trusted through axioms, and some safe code still needs proofs by hand.
+- A verified program can still abort for lack of stack or heap, and that abort meets any contract.
+
+Next up: [What Rattle Proves](/trust/).
+
+## Quick check
+
+<Quiz
+	questions={[
+		{
+			question: "Which platform does Rattle support today?",
+			options: ["x86-64 Linux", "ARM64 macOS", "Any system that runs Bazel"],
+			answerIndex: 0,
+		},
+		{
+			question: "What happens to a foreign function's contract when a program calls it?",
+			options: ["Rattle proves the C code against it", "It is taken as an axiom", "It is ignored"],
+			answerIndex: 1,
+		},
+		{
+			question: "Which of these is missing from Rattle?",
+			options: ["Structs", "Pattern matching", "Procedural macros"],
+			answerIndex: 2,
+		},
+	]}
+/>
+
+## Read more
+
+- [A guide to Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md): the section "What is missing"
+- [Rattle reference](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md): the longer list of what is missing, and the smaller rules
+- [The Rattle README](https://github.com/anthropics/rattle/blob/main/rattle/README.md): requirements and the limits of a verified program
+- [The top-level README](https://github.com/anthropics/rattle/blob/main/README.md): security considerations and the open questions
+- [What proofs don't support yet](https://github.com/anthropics/rattle/blob/main/rattle/compiler/proving/proof-terms/README.md): the safe code that the compiler can't prove for you
