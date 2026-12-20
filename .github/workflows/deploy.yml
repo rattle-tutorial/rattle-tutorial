@@ -12,6 +12,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Ask GitHub Pages where the site is served (its address and sub-folder, if any),
+      # so links and styles work both on *.github.io and on a custom domain.
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Pass the address to the build
+        run: |
+          echo "SITE_URL=${{ steps.pages.outputs.origin }}" >> "$GITHUB_ENV"
+          echo "BASE_PATH=${{ steps.pages.outputs.base_path }}/" >> "$GITHUB_ENV"
       - uses: withastro/action@v3
         with:
           node-version: 24

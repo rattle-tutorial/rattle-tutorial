@@ -1,12 +1,21 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { rehypeBaseLinks } from './src/plugins/rehype-base-links.mjs';
+
+// Where the site is served. The deploy workflow sets both from GitHub Pages, so the same code works at
+// https://rattle-tutorial.github.io/rattle-tutorial/ and, once the custom domain is set, at https://rattletutorial.org/.
+// A local build uses the defaults.
+const site = process.env.SITE_URL || 'https://rattletutorial.org';
+const base = process.env.BASE_PATH || '/';
 
 // https://astro.build/config
 export default defineConfig({
-	site: 'https://rattletutorial.org',
-	redirects: {
-		'/sitemap.xml': '/sitemap-index.xml',
+	site,
+	base,
+	trailingSlash: 'always',
+	markdown: {
+		rehypePlugins: [[rehypeBaseLinks, { base }]],
 	},
 	integrations: [
 		starlight({

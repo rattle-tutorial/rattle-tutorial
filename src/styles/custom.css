@@ -12,7 +12,7 @@
 
 	/* Wider content area so the article uses the screen instead of leaving
 	   big empty margins (Starlight's default is a narrow 45rem). */
-	--sl-content-width: 66rem;
+	--sl-content-width: 90rem;
 
 	/* Neutral (true) grayscale, no blue tint */
 	--sl-color-white: #ffffff;

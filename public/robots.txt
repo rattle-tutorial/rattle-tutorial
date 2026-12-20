@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://rattletutorial.org/sitemap-index.xml
