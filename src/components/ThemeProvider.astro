@@ -1,0 +1,47 @@
+---
+// Starlight's ThemeProvider, with one change: a first-time visitor gets light mode.
+// Starlight stores the visitor's pick under "starlight-theme" ("light", "dark", or "" for Auto).
+// When nothing is stored yet, store "light" before Starlight reads it. A visitor who picks
+// Dark or Auto in the theme switch keeps that choice.
+import { Icon } from '@astrojs/starlight/components';
+---
+
+{/* This is intentionally inlined to avoid FOUC. */}
+<script is:inline>
+	window.StarlightThemeProvider = (() => {
+		let storedTheme = null;
+		try {
+			if (localStorage.getItem('starlight-theme') === null) localStorage.setItem('starlight-theme', 'light');
+			storedTheme = localStorage.getItem('starlight-theme');
+		} catch {
+			storedTheme = 'light';
+		}
+		const theme =
+			storedTheme ||
+			(window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+		document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+		return {
+			updatePickers(theme = storedTheme || 'auto') {
+				document.querySelectorAll('starlight-theme-select').forEach((picker) => {
+					const select = picker.querySelector('select');
+					if (select) select.value = theme;
+					/** @type {HTMLTemplateElement | null} */
+					const tmpl = document.querySelector(`#theme-icons`);
+					const newIcon = tmpl && tmpl.content.querySelector('.' + theme);
+					if (newIcon) {
+						const oldIcon = picker.querySelector('svg.label-icon');
+						if (oldIcon) {
+							oldIcon.replaceChildren(...newIcon.cloneNode(true).childNodes);
+						}
+					}
+				});
+			},
+		};
+	})();
+</script>
+
+<template id="theme-icons">
+	<Icon name="sun" class="light" />
+	<Icon name="moon" class="dark" />
+	<Icon name="laptop" class="auto" />
+</template>

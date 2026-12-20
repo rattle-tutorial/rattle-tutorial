@@ -29,6 +29,8 @@ export default defineConfig({
 			// Header: the RT∎ mark with the wordmark "rattle" (teal) "tutorial".
 			components: {
 				SiteTitle: './src/components/SiteTitle.astro',
+				// Light mode for first-time visitors; the theme switch still offers Dark and Auto.
+				ThemeProvider: './src/components/ThemeProvider.astro',
 			},
 			head: [
 				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '48x48', href: publicPath('favicon-48.png') } },
