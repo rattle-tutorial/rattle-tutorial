@@ -25,9 +25,9 @@ export default defineConfig({
 			title: 'Rattle Tutorial',
 			logo: { src: './src/assets/logo.svg', alt: 'Rattle Tutorial logo' },
 			// New file names so browsers drop the cached old (green) icon. favicon.svg stays for anything that asks for it by name.
-			favicon: '/favicon-rt2.svg',
+			favicon: '/favicon-r.svg',
 			customCss: ['./src/styles/custom.css'],
-			// Header: the RT∎ mark with the wordmark "rattle" (amber) "tutorial".
+			// Header: the "R in the code" mark (small version) with the wordmark "rattle" (amber) "tutorial".
 			components: {
 				SiteTitle: './src/components/SiteTitle.astro',
 				// Light mode for first-time visitors; the theme switch still offers Dark and Auto.
@@ -36,9 +36,9 @@ export default defineConfig({
 				Footer: './src/components/Footer.astro',
 			},
 			head: [
-				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '48x48', href: publicPath('favicon-rt2-48.png') } },
-				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: publicPath('apple-touch-icon-rt2.png') } },
-				{ tag: 'meta', attrs: { name: 'theme-color', content: '#1c1917' } },
+				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '48x48', href: publicPath('favicon-r-48.png') } },
+				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: publicPath('apple-touch-icon-r.png') } },
+				{ tag: 'meta', attrs: { name: 'theme-color', content: '#23262f' } },
 				// The picture shown when a link to the site is shared.
 				{ tag: 'meta', attrs: { property: 'og:image', content: publicUrl('og-image.png') } },
 				{ tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
